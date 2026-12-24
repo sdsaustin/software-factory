@@ -511,14 +511,19 @@ def test_changed_criteria_cannot_reach_decision(fx):
 
 
 def test_a_human_answer_resets_the_criteria(fx):
+    """A human-accepted change passes: the rework records the new criteria and the job reaches decision."""
     repo = toy_project(fx)
     to_verified(fx, repo, spec=_spec)
+    before = job(repo)["criteria"]
     fx.ctl(repo, "transition", JOB, "needs-human", "--reason", "DECISION: criterion change proposed: AC1")
     _spec(repo, "AC1: the human's new wording.")
     fx.ctl(repo, "transition", JOB, "build", "--reason", "rework: accept", "--actor", "human")
-    first = job(repo)["criteria"]
-    _spec(repo)
-    assert job(repo)["criteria"] == first, "only a transition into build may retake it"
+    assert job(repo)["criteria"]["hash"] != before["hash"]
+    fx.ctl(repo, "transition", JOB, "verify", "--reason", "built")
+    fx.ctl(repo, "verify", JOB, "--test", TEST_COMMAND)
+    fx.ctl(repo, "transition", JOB, "review", "--reason", "VERIFY: PASS")
+    _to_decision(fx, repo)
+    fx.ctl(repo, "transition", JOB, "decision", "--reason", "TRIAGE: CLEAN")
 
 
 def test_interrupted_run_jobs_are_recoverable_but_never_picked_again(fx):

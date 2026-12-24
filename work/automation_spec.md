@@ -123,6 +123,8 @@ The wrapper:
 
 The Actions triggers are `schedule` and `workflow_dispatch` only, and the workflow holds a Claude credential and a repository token and nothing else.
 
+A scheduled run has nobody typing `run resume`, so the wrapper's lock is the confirmation: it holds the lock, so no other runner is working, and it resumes the job in `run.current`.
+
 A run that hits a cap is interrupted mid-job. A fresh runner keeps nothing, so an `always()` step pushes every in-flight `factory/<id>` branch and the state branch. The next run fetches them; `worktree create` rebuilds a worktree whose recorded path does not exist on this machine; `recover` names the step to resume. Uncommitted work and the interrupted agent's output are lost and that step is redone.
 
 **Acceptance:**

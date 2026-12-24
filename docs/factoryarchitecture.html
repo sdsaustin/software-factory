@@ -310,7 +310,7 @@ factory/
 <tr><td><code>inbox.md</code> <code>inbox.json</code> <code>actions-applied.json</code></td><td>orchestrator</td><td>dashboard reads only</td></tr>
 <tr><td><code>actions.jsonl</code></td><td><code>server.py</code> (append-only)</td><td>orchestrator reads only; nothing rewrites it</td></tr>
 <tr><td><code>verify.md</code> <code>branch.diff</code></td><td><code>factoryctl verify</code>, run by the orchestrator (it exports the job branch with <code>git archive</code>, or trial-merges in a temporary worktree, runs the commands there and saves the diff; it never switches branches)</td><td>reviewers, triager and approver read only</td></tr>
-<tr><td><code>spec.md</code> <code>build.md</code> <code>decision.md</code> <code>round-N/*</code></td><td>the one agent named for it</td><td>orchestrator appends the human rework note to <code>build.md</code>, and <code>## Orchestrator amendments</code> / <code>## Human amendments</code> to <code>spec.md</code></td></tr>
+<tr><td><code>spec.md</code> <code>build.md</code> <code>decision.md</code> <code>round-N/*</code></td><td>the one agent named for it</td><td>orchestrator appends the human rework note to <code>build.md</code>, and <code>## Human amendments</code> to <code>spec.md</code></td></tr>
 <tr><td>product code and tests</td><td>builder, on <code>factory/&lt;id&gt;</code> only</td><td>no one else</td></tr>
 <tr><td>default branch</td><td>orchestrator (merge, state commit)</td><td>agents never</td></tr>
 </table>
@@ -348,6 +348,7 @@ factory/
     "item": "B3",                              // backlog id; set when the job starts from the backlog
     "parked_reason": "string|null",            // "&lt;REASON&gt;: …" while in needs-human; set and cleared by transitions
     "assumptions": 0,                          // count of A&lt;n&gt; lines in the spec
+    "criteria": {"hash": "…", "amendments": 0}, // set by factoryctl on entering build from spec or needs-human
     "workspace": {"kind": "legacy-checkout|worktree", "path": null, "base_commit": null, "created_at": null},
     "execution": {"attempt": 1, "started_at": "…", "completed_at": null, "last_error": null},
     "evidence":  {"head_commit": "…", "verified_commit": "…|null", "verified_at": "…",
@@ -519,7 +520,7 @@ factory/
     check  default branch passes its tests after every merge
   needs:     a non-empty backlog, no plan in progress, a test command (unless the first READY item is the scaffold / test-harness job)
   stop when: nothing READY | --max-jobs/--budget/--until | 2 parked in a row | default branch red | merge blocked
-  final report: done, parked (+ what they block), spec amendments, assumptions, stop reason</code></pre>
+  final report: done, parked (+ what they block), proposed criterion changes, assumptions, stop reason</code></pre>
 <p>Autonomy changes only <i>whether the loop waits</i>. Reviews, triage, <code>verify.md</code> and the approver apply exactly as in a manual job, a run never pushes or merges into a protected branch, and epic retros run automatically at epic close with their <code>CLAUDE.md</code> proposals queued in the inbox for approval. Dependencies are explicit: a parked job blocks only the items that list it in <code>depends:</code>.</p>
 <h3 id="f-apply">8.8 apply and dashboard actions (<code>/factory apply</code>)</h3>
 <pre><code>browser (dashboard.html)            server.py                      orchestrator (/factory apply)
@@ -674,7 +675,7 @@ claude -p "/software-factory:brainstorm …" --plugin-dir $PL                   
 <tr><td>L13</td><td>Dashboard clicks only <b>queue</b> actions; nothing happens until the human runs <code>/factory apply</code> (the orchestrator is not a daemon).</td><td>An extra step; a forgotten queue sits unapplied (the dashboard shows "N queued actions").</td><td>A watcher (e.g. Monitor on <code>actions.jsonl</code>) in a running session; deliberately not a server that spawns <code>claude -p</code>.</td></tr>
 <tr><td>L14</td><td>The action server relies on a per-run token, Host/Origin checks and localhost binding; there is no user authentication or HTTPS.</td><td>Another local user or process on the same machine that can read the printed URL could queue actions (still validated again at apply).</td><td>Unix-socket mode, or a token file with 0600 permissions.</td></tr>
 <tr><td>L15 resolved in 2.6.0</td><td><code>/factory run</code> job isolation, resume after a kill, the two-in-a-row stop and the epic retro had not been exercised.</td><td>Unverified paths.</td><td>Done: live tests in <code>tests/live/test_run.py</code> on a toy project. Resume was tried with one job killed during build, not at other stages.</td></tr>
-<tr><td>L16 resolved in 2.6.0</td><td>Spec refinements proposed by a builder in a patch round were appended to the spec without human approval.</td><td>The spec could drift from what the human intended.</td><td>Done: the job parks <code>DECISION</code>, and <code>factoryctl</code> refuses <code>decision</code> on changed criteria.</td></tr>
+<tr><td>L16 resolved in 2.6.0</td><td>Spec refinements proposed by a builder in a patch round were appended to the spec without human approval.</td><td>The spec could drift from what the human intended.</td><td>Done: the orchestrator asks or parks <code>DECISION</code>, and <code>factoryctl</code> refuses <code>decision</code> on an edited spec. Only the code check is tested; the park, inbox and rework path has not run live, and the check cannot show that a proposal was parked.</td></tr>
 <tr><td>L17</td><td>Feature plans were sandbox-tested unattended only (gates auto-approved, questions answered with the planner's recommendation): the interactive grill and gates, a human choosing to supersede a decision, and notes at Pass 1 or 2 have not been exercised. Append-only and re-run replacement are prompt rules, like L1 and L10.</td><td>A feature plan could duplicate or rewrite shared lines unnoticed.</td><td>Dogfood on a real repo; diff the shared files after each plan (<code>git diff</code> should show only additions, apart from a supersede line).</td></tr>
 <tr><td>L18</td><td>The upgrade was tested only unattended, on hand-built projects; not on a real project with weeks of history, nor with a <code>run</code> marked <code>running</code>.</td><td>Edge cases in real boards (hand-edited fields, mixed backlog formats) are untested.</td><td>Upgrade one real project with <code>git diff</code> review of the upgrade commit before relying on it.</td></tr>
 <tr><td>L11</td><td>Grill/brainstorm fact-finding uses sub-agents only when run in the main session (as by the orchestrator). Run inside a subagent they cannot spawn more.</td><td>Facts may be asked of the human.</td><td>Keep them orchestrator-invoked.</td></tr>
