@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import time
 from pathlib import Path
@@ -55,7 +56,7 @@ class Live:
             print("    " + line)
         return False
 
-    def claude(self, prompt, cont=False, timeout=1800):
+    def _command(self, prompt):
         settings = {"enabledPlugins": {k: False for k in _installed_plugins()}}
         # --add-dir lets init read the plugin's templates from this checkout.
         cmd = [self.claude_bin, "-p", prompt, "--plugin-dir", str(REPO), "--add-dir", str(REPO),
@@ -63,6 +64,29 @@ class Live:
                "--permission-mode", self.fx.options.get("permission_mode", "auto"),
                "--settings", json.dumps(settings),
                "--allowedTools", "Bash(git merge --no-ff factory/*)"]
+        return cmd
+
+    def claude_until(self, prompt, predicate, timeout=1800):
+        """Start a session and kill it once predicate() is true, as a crash or closed terminal would.
+        Only the process group started here is killed."""
+        self.calls += 1
+        (self.out / f"call-{self.calls}.prompt.txt").write_text(prompt)
+        with open(self.out / f"call-{self.calls}.killed.txt", "w") as log:
+            p = subprocess.Popen(self._command(prompt), cwd=self.repo, env=self.env, stdout=log, stderr=log,
+                                 start_new_session=True)
+            try:
+                end = time.time() + timeout
+                while not predicate():
+                    assert p.poll() is None, f"claude ended before it could be interrupted (exit {p.returncode})"
+                    assert time.time() < end, "the moment to interrupt never came"
+                    time.sleep(2)
+            finally:
+                if p.poll() is None:
+                    os.killpg(p.pid, signal.SIGKILL)
+                    p.wait()
+
+    def claude(self, prompt, cont=False, timeout=1800):
+        cmd = self._command(prompt)
         if cont:
             cmd.append("--continue")
         self.calls += 1

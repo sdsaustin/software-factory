@@ -67,10 +67,12 @@ def review_files(repo, rnd, verdicts, jid=JOB):
         (folder / f"{name}.md").write_text(f"VERDICT: {verdict}\n{second}\nNotes.\n")
 
 
-def to_verified(fx, repo, track="quick", extra=None):
+def to_verified(fx, repo, track="quick", extra=None, spec=None):
     """A job built and verified: spec -> build -> verify (PASS)."""
     fx.ctl(repo, "job-new", JOB, "--title", "Add slugify", "--item", "B1")
     fx.ctl(repo, "set", f"jobs.{JOB}.track={track}", f"jobs.{JOB}.assumptions=1", *(extra or []))
+    if spec:
+        spec(repo)  # written before the build, where the criteria are recorded
     fx.ctl(repo, "transition", JOB, "build", "--reason", "spec ready")
     build_commit(fx, repo, {"textkit.py": SLUGIFY, "test_textkit.py": SLUG_TEST})
     fx.ctl(repo, "transition", JOB, "verify", "--reason", "built")

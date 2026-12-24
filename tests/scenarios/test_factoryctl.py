@@ -480,3 +480,54 @@ def test_followups_lists_deferred_work_without_writing(fx):
                    "NEW decision.md: textkit.py:1: unused import",
                    "RECORDED [000-old] textkit.py:3: no docstring"], out
     assert state(repo) == before, "followups must be read-only"
+
+
+def _spec(repo, criteria="AC1: slugify works.", extra=""):
+    path = repo / "factory" / "jobs" / JOB / "spec.md"
+    path.write_text(f"# t\n\n## Acceptance criteria\n{criteria}\n\n## Assumptions\nnone\n{extra}")
+
+
+def _to_decision(fx, repo):
+    review_files(repo, 1, {"security": ("PASS", 0), "code": ("PASS", 0)})
+    fx.ctl(repo, "round", JOB)
+    fx.ctl(repo, "transition", JOB, "triage", "--reason", "round 1 complete")
+
+
+def test_changed_criteria_cannot_reach_decision(fx):
+    """The human settles the criteria; a later edit or a builder-proposed amendment is refused."""
+    repo = toy_project(fx)
+    to_verified(fx, repo, spec=_spec)
+    fx.ctl(repo, "transition", JOB, "review", "--reason", "VERIFY: PASS")
+    _to_decision(fx, repo)
+    assert job(repo)["criteria"]["amendments"] == 0
+
+    _spec(repo, "AC1: slugify mostly works.")
+    assert "criteria changed" in refused(fx, repo, "transition", JOB, "decision", "--reason", "clean")
+    _spec(repo, extra="\n## Orchestrator amendments (from round 1 patch)\nAC1 relaxed.\n")
+    assert "amended without the human" in refused(fx, repo, "transition", JOB, "decision", "--reason", "clean")
+
+    _spec(repo, extra="\n## Human amendments\nAC1 is met: signed off.\n")  # a sign-off changes no criterion
+    fx.ctl(repo, "transition", JOB, "decision", "--reason", "TRIAGE: CLEAN")
+
+
+def test_a_human_answer_resets_the_criteria(fx):
+    repo = toy_project(fx)
+    to_verified(fx, repo, spec=_spec)
+    fx.ctl(repo, "transition", JOB, "needs-human", "--reason", "DECISION: criterion change proposed: AC1")
+    _spec(repo, "AC1: the human's new wording.")
+    fx.ctl(repo, "transition", JOB, "build", "--reason", "rework: accept", "--actor", "human")
+    first = job(repo)["criteria"]
+    _spec(repo)
+    assert job(repo)["criteria"] == first, "only a transition into build may retake it"
+
+
+def test_interrupted_run_jobs_are_recoverable_but_never_picked_again(fx):
+    """What `run resume` relies on: an in-flight job is skipped by `ready` and needs --confirmed to recover."""
+    repo = toy_project(fx)
+    to_verified(fx, repo)
+    fx.ctl(repo, "set", f"jobs.{JOB}.item=B1", 'run={"status":"running","started":"2026-01-01T00:00:00+00:00",'
+           '"jobs_done":0,"consecutive_failures":0,"current":"B1"}')
+    assert fx.ctl(repo, "ready", "--first", check=False).stdout.strip() == "none"
+    r = fx.ctl(repo, "recover", JOB, check=False)
+    assert r.returncode == 1 and r.stdout.startswith("AMBIGUOUS"), r.stdout
+    assert "NEXT: run factoryctl verify" in fx.ctl(repo, "recover", JOB, "--confirmed").stdout

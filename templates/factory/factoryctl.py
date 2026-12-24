@@ -22,7 +22,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "2.5.0"           # plugin version this copy shipped with
+VERSION = "2.6.0"           # plugin version this copy shipped with
 BOARD_VERSION = 2
 CONFIG_VERSION = 1
 
@@ -262,6 +262,10 @@ def job_errors(job):
     if not (isinstance(ctxs, list) and all(isinstance(c, str) and re.fullmatch(CTX_ID_RE, c) for c in ctxs)
             and len(set(ctxs)) == len(ctxs)):
         e.append(f"{where}: bad contexts: {ctxs!r} (a list of unique context ids, or {PLATFORM_ID})")
+    crit = job.get("criteria")  # optional: jobs started before 2.6.0 have none
+    if crit is not None and not (isinstance(crit, dict) and isinstance(crit.get("hash"), str)
+                                 and isinstance(crit.get("amendments"), int)):
+        e.append(f"{where}: criteria must be {{hash, amendments}} or null")
     reviews = job.get("reviews")
     if not isinstance(reviews, dict):
         e.append(f"{where}: reviews must be an object")
@@ -469,6 +473,19 @@ def freshness(fac, board, job):
     if first != ["VERIFY: PASS"]:
         return False, "verify.md does not start with VERIFY: PASS"
     return True, f"verified {head[:10]} at {ev['verified_at']}"
+
+
+def criteria_state(fac, job_id):
+    """What a job is judged against: a hash of the spec's acceptance criteria and the number of
+    orchestrator amendment sections. None when there is no spec to read."""
+    spec = fac.dir / "jobs" / job_id / "spec.md"
+    if not spec.exists():
+        return None
+    text = spec.read_text(encoding="utf-8")
+    m = re.search(r"^## Acceptance criteria[ \t]*\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+    body = "\n".join(ln.rstrip() for ln in (m.group(1) if m else "").strip().splitlines())
+    return {"hash": hashlib.sha256(body.encode("utf-8")).hexdigest(),
+            "amendments": len(re.findall(r"^## Orchestrator amendments", text, re.M))}
 
 
 def expected_reviewers(job, fac=None, board=None):
@@ -705,6 +722,9 @@ def cmd_transition(fac, args):
             job["execution"]["attempt"] += 1
         job["execution"]["started_at"] = job["execution"]["started_at"] or now()
         job["execution"]["completed_at"] = None
+        # Taken where a human or the spec-writer settled the criteria, never on a patch round or verify fix.
+        if src in ("spec", "needs-human"):
+            job["criteria"] = criteria_state(fac, args.id)
     if dst == "review":
         fresh, why = freshness(fac, board, job)
         if not fresh:
@@ -721,6 +741,16 @@ def cmd_transition(fac, args):
         fresh, why = freshness(fac, board, job)
         if not fresh:
             raise Refused(f"{args.id}: evidence is stale ({why}); transition to verify and verify again first")
+        # From needs-human the human has just answered, so their decision stands.
+        if src != "needs-human":
+            was, is_ = job.get("criteria"), criteria_state(fac, args.id)
+            if not was:
+                notes.append("no acceptance criteria on record for this job; change check skipped")
+            elif is_ != was:
+                what = "is missing" if not is_ else "was amended without the human" \
+                    if is_["amendments"] != was["amendments"] else "changed"
+                raise Refused(f"{args.id}: the spec's acceptance criteria {what} since the build started; park it: "
+                              f"transition {args.id} needs-human --reason \"DECISION: ...\"")
     if dst == "done":
         if job.get("decision") not in ("APPROVE", "APPROVE (human)"):
             raise Refused(f"{args.id}: done needs decision APPROVE or APPROVE (human), not {job.get('decision')!r}")

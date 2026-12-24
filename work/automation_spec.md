@@ -63,6 +63,8 @@ Deterministic tests cover the `factoryctl` state for each; one live scenario cov
 
 **Acceptance:** all four pass; L15 is marked resolved in `docs/factoryarchitecture.html`.
 
+Done 2026-12-24: all four passed live on a toy project. Resume was tried with one job killed during build.
+
 ### FR-1: Pull request delivery
 
 Config:
@@ -213,9 +215,9 @@ A job may be refreshed this way at most twice, then it runs alone.
 
 ### FR-7: Spec amendments need approval (limitation L16)
 
-Applies to headless and run mode, on by default. When a builder or triage proposes a spec refinement that adds, removes or changes an acceptance criterion, the job parks `DECISION` with the old and new text. Clarifications that change no criterion are appended and reported as today.
+On by default. When a builder proposes a refinement of or deviation from an acceptance criterion, the orchestrator never amends the spec itself: interactively it asks, and headless it parks the job `DECISION` with the current and proposed text.
 
-`factoryctl` records a hash of the acceptance criteria and `## Human amendments` sections when a job enters `build` from `spec` or `needs-human` (so after a spec-writer re-run on answers, or a human `rework`), not from `triage` or `verify`. It refuses `decision` if the hash differs.
+`factoryctl` records a hash of the acceptance criteria, and the number of orchestrator amendment sections, when a job enters `build` from `spec` or `needs-human` (so after a spec-writer re-run on answers, or a human `rework`), not from `triage` or `verify`. It refuses `decision` if either differs, except when coming from `needs-human`, where the human has just answered. `## Human amendments` is not hashed, so sign-offs and approvals are unaffected.
 
 **Acceptance:** an edited criterion cannot reach `decision`; a human `rework` amendment can.
 

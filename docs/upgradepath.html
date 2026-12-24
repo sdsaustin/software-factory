@@ -67,6 +67,7 @@ ol>li,ul>li{margin:6px 0}
   <tr><td>2.4.0</td><td>Domain architecture: bounded contexts, ownership-based scope checks, <code>reviewer-architecture</code>, domain checks in <code>doctor</code>, Contexts panel</td><td>Run init to refresh <code>factoryctl.py</code> and <code>dashboard.html</code>. Nothing changes for a project without <code>docs/domain/</code>: boards need no migration (<code>contexts</code> on a job is optional). To adopt it, plan a new product (Pass 2A) or run <code>/factory document</code> on existing code.</td></tr>
   <tr><td>2.4.1</td><td>Published-interface paths may be bare root source files</td><td>Run init to refresh <code>factoryctl.py</code>. No board migration.</td></tr>
   <tr><td>2.5.0</td><td>Per-agent model and effort (planner on Fable, which may bill to usage credits), a Sonnet sub-orchestrator in runs, <code>factoryctl followups</code></td><td>Run init to refresh <code>factoryctl.py</code> and the guide. No board migration. A per-call effort needs Claude Code 2.1.292 or later.</td></tr>
+  <tr><td>2.6.0</td><td>A proposed change to an acceptance criterion now parks the job for you (on by default); <code>run resume</code> finishes interrupted jobs</td><td>Run init to refresh <code>factoryctl.py</code>. No board migration; a job already in flight is not checked.</td></tr>
 </table>
 
 <h2 id="plugin">1. Update the plugin</h2>
@@ -151,7 +152,7 @@ ol>li,ul>li{margin:6px 0}
 <h2 id="risks">Known gaps and risks</h2>
 <div class="callout warn">The upgrade was tested in a sandbox on hand-built projects from 1.3.0 and 1.7.0 and on one stamped by a newer plugin, run unattended. It was not tested on a real project with weeks of history. Start with <code>--max-jobs 3</code> after upgrading and compare against your expectations.</div>
 <ul>
-  <li>Run isolation (a fresh sub-orchestrator per job), the stop after two parked jobs in a row, and the per-epic retro are not yet exercised (limitation L15 in the architecture document).</li>
+  <li>Run isolation, resume after a kill, the stop after two parked jobs in a row and the per-epic retro have been exercised only on a toy project (since 2.6.0).</li>
   <li>Dashboard clicks only queue actions; nothing happens until you run <code>/factory apply</code> (L13).</li>
   <li>Edit <code>board.json</code> and <code>backlog.md</code> only between runs. The orchestrator is the only writer of <code>board.json</code> while a session is active; init writes it only after you confirm nothing is running.</li>
   <li>Local edits to <code>dashboard.html</code>, <code>server.py</code> or <code>userguide.html</code> are replaced. Keep customisations elsewhere, or answer “yes, but not &lt;file&gt;”.</li>
