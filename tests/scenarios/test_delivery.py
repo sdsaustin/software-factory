@@ -111,6 +111,26 @@ def test_outcomes_that_park(fx):
     assert _deliver(fx, repo) == "NEXT: done", "a parked job is finished once the pull request can merge"
 
 
+def test_a_token_without_check_access_is_judged_by_workflow_runs(fx):
+    repo, origin, fake = _setup(fx, {"fine_grained": True, "checks": "none"})
+    _approved(fx, repo)
+    before = _main(fx, origin)
+    _deliver(fx, repo)
+    assert "no checks" in _deliver(fx, repo)
+    for checks, statuses, expected in (("pending", None, "NEXT: wait"), ("fail", None, "NEXT: ci-fix"),
+                                       ("pass", [{"context": "scan", "state": "failure"}], "NEXT: ci-fix"),
+                                       ("pass", [{"context": "scan", "state": "pending"}], "NEXT: wait")):
+        plan = {"fine_grained": True, "checks": checks}
+        if statuses:
+            plan["statuses"] = statuses
+        write_json(fake / "plan.json", plan)
+        assert _deliver(fx, repo) == expected, (checks, statuses)
+        assert _main(fx, origin) == before
+    write_json(fake / "plan.json", {"fine_grained": True})
+    assert _deliver(fx, repo) == "NEXT: done", "statuses the token may not read are left out"
+    assert any(c.startswith("run list --commit") for c in _calls(fake))
+
+
 def test_red_ci_gets_one_fix_and_no_stale_approval(fx):
     repo, origin, fake = _setup(fx, {"checks": "fail"})
     _approved(fx, repo)

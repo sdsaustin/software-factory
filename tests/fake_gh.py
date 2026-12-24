@@ -51,6 +51,12 @@ def merge(pr, how):
 args = sys.argv[1:]
 if args[:2] == ["auth", "status"]:
     sys.exit(0)
+if args[:1] == ["api"] and args[-1].endswith("/status"):
+    plan_now = load("plan.json", {})
+    if "statuses" not in plan_now:
+        fail("gh: Resource not accessible by personal access token (HTTP 403)")
+    print(json.dumps({"statuses": plan_now["statuses"]}))
+    sys.exit(0)
 if args[:2] == ["api", "user"]:
     print("factory-bot")
     sys.exit(0)
@@ -79,6 +85,8 @@ elif cmd in (["pr", "view"], ["pr", "checks"], ["pr", "merge"]):
     if args[1] == "view":
         print(json.dumps(view(pr)))
     elif args[1] == "checks":
+        if plan.get("fine_grained"):  # such a token may not read check runs at all
+            fail("GraphQL: Resource not accessible by personal access token (node.statusCheckRollup.nodes.0)")
         bucket = plan.get("checks", "pass")
         if bucket == "none":
             fail("no checks reported on the '%s' branch" % pr["headRefName"])
@@ -91,6 +99,15 @@ elif cmd in (["pr", "view"], ["pr", "checks"], ["pr", "merge"]):
         if opt("--match-head-commit") != view(pr)["headRefOid"]:
             fail("GraphQL: Head branch was modified. Review and try the merge again.")
         merge(pr, plan.get("merge", "merge"))
+elif cmd == ["run", "list"]:
+    bucket = plan.get("checks", "pass")
+    run = lambda event, status, conclusion: {"workflowName": "tests", "event": event, "status": status,
+                                             "conclusion": conclusion, "url": "https://github.com/example/proj/actions/runs/77"}
+    newest = run("pull_request", "queued" if bucket == "pending" else "completed",
+                 {"pass": "success", "fail": "failure", "pending": ""}.get(bucket, ""))
+    # An older failed attempt and a manual run on the same commit must not count.
+    print(json.dumps([] if bucket == "none" else
+                     [newest, run("pull_request", "completed", "failure"), run("workflow_dispatch", "completed", "failure")]))
 elif cmd == ["run", "view"]:
     print("tests\tstep\tAssertionError: boom\ntests\tstep\ttoken=abc123")
 else:

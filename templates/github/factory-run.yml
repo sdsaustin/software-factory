@@ -3,7 +3,9 @@
 # Needs delivery.mode "pr" in factory/config.json and two repository secrets you create yourself:
 #   CLAUDE_CODE_OAUTH_TOKEN  printed by `claude setup-token` (your subscription)
 #   FACTORY_GITHUB_TOKEN     a fine-grained token for this repository: Contents and Pull requests read/write,
-#                            Actions read (add Workflows read/write only if jobs may change workflow files)
+#                            Actions read, Commit statuses read (Workflows read/write only if jobs may change
+#                            workflow files). Such a token cannot read check runs, so the factory judges CI by
+#                            workflow runs and commit statuses: mark any other app's check as required.
 # The default GITHUB_TOKEN is not enough: CI on a pull request it opens waits for someone to approve it.
 # Spending is capped by unattended.max_usd and max_minutes in factory/config.json.
 name: factory-run
@@ -21,12 +23,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 285  # above unattended.max_minutes, leaving time to save
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           path: project
           fetch-depth: 0
           token: ${{ secrets.FACTORY_GITHUB_TOKEN }}
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           repository: sdsaustin/software-factory
           ref: __PLUGIN_REF__

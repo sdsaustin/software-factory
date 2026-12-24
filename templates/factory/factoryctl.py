@@ -2089,6 +2089,35 @@ def pr_body(fac, job, head):
     return "\n\n".join(parts) + "\n"
 
 
+def run_checks(fac, number):
+    """Stand-in for `gh pr checks` with a token that may not read check runs (every fine-grained token):
+    the Actions runs on the head commit, plus commit statuses when those are readable. A check that another
+    app reports as a check run is not seen."""
+    sha = gh_pr(fac, str(number))["headRefOid"]
+    runs = json.loads(gh(fac, "run", "list", "--commit", sha, "--limit", "100", "--json",
+                         "workflowName,event,status,conclusion,url").stdout or "[]")
+    latest = {}  # newest first: a re-run replaces the earlier result
+    for run in runs:
+        if run.get("event") in ("push", "pull_request", "pull_request_target"):
+            latest.setdefault((run.get("workflowName"), run.get("event")), run)
+    checks = []
+    for run in latest.values():
+        bucket = "pending" if run.get("status") != "completed" else \
+            "pass" if run.get("conclusion") in ("success", "skipped", "neutral") else "fail"
+        checks.append({"bucket": bucket, "name": run.get("workflowName"), "link": run.get("url")})
+    slug = repo_slug(fac.git("remote", "get-url", "origin", check=False).stdout)
+    parts = slug.split("/") if slug else ["{owner}", "{repo}"]  # gh fills these in itself
+    host = ["--hostname", parts[0]] if len(parts) == 3 else []
+    r = gh(fac, "api", *host, f"repos/{parts[-2]}/{parts[-1]}/commits/{sha}/status", check=False)
+    if r.returncode == 0:
+        for status in json.loads(r.stdout).get("statuses", []):
+            bucket = {"success": "pass", "pending": "pending"}.get(status.get("state"), "fail")
+            checks.append({"bucket": bucket, "name": status.get("context"), "link": status.get("target_url")})
+    elif "Resource not accessible" not in r.stderr:
+        raise CannotRun(f"gh api (commit statuses) failed: {clean(r.stderr or r.stdout)}")
+    return checks
+
+
 def ci_state(fac, number):
     """("pass"|"fail"|"pending"|"none", the failed checks)."""
     r = gh(fac, "pr", "checks", str(number), "--json", "bucket,name,link", check=False)
@@ -2097,7 +2126,9 @@ def ci_state(fac, number):
     except ValueError:
         if "no checks reported" in r.stderr:
             return "none", []
-        raise CannotRun(f"gh pr checks failed: {clean(r.stderr or r.stdout)}")
+        if "Resource not accessible by" not in r.stderr:
+            raise CannotRun(f"gh pr checks failed: {clean(r.stderr or r.stdout)}")
+        checks = run_checks(fac, number)
     if not checks:
         return "none", []
     failed = [c for c in checks if c.get("bucket") not in ("pass", "skipping", "pending")]
