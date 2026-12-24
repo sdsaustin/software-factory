@@ -69,13 +69,13 @@ Done 2026-12-24: all four passed live on a toy project. Resume was tried with on
 
 Config:
 ```json
-"delivery": {"mode": "local", "ci_timeout_minutes": 30, "require_checks": true}
+"delivery": {"mode": "local", "ci_timeout_minutes": 30, "require_checks": true, "check_grace_seconds": 120}
 ```
-`mode` is `local` (today) or `pr`. `pr` needs an `origin` on GitHub and an authenticated `gh`; `doctor` checks both.
+`mode` is `local` (today) or `pr`. Neither "no checks" nor "all passed" counts until `check_grace_seconds` after the push, so a slow workflow has time to register. A repository that disallows merge commits parks every job. `pr` needs an `origin` on GitHub and an authenticated `gh`; `doctor` checks both.
 
 Flow, after `APPROVE` with fresh evidence:
 1. Push `factory/<id>` (never `--force`).
-2. `gh pr create`; reuse the open PR for that branch if one exists. The body holds the intent, the acceptance criteria, the verified commit and the follow-ups.
+2. `gh pr create`; reuse the open PR for that branch if one exists. The body holds the intent, the acceptance criteria and the verified commit, not the review findings or follow-ups, which would be public on a public repository.
 3. Wait for checks up to `ci_timeout_minutes`.
 4. All green: `gh pr merge --merge --match-head-commit <verified commit>`. The factory itself always uses a merge commit.
 5. `git fetch`, then merge `origin/<default>` into the local default branch, `transition done`, record state.
@@ -93,7 +93,7 @@ State:
 - `CI FAIL` is added to `REASONS`.
 - State commits stay on the local default branch. At the end of a run (and after a single job) they are pushed as `factory/state-<date>-<n>` and opened as a PR that may touch only `factory/`, `docs/` and `CLAUDE.md`; `factoryctl` checks the file list before pushing and merges it under the same gate as a job PR. If it is still open (branch protection wants a review), the next run merges that state branch into its local default before reading the board, so it neither waits nor works from stale state. The FR-2 lock keeps two runners apart.
 
-New: `factoryctl deliver <id>` performs steps 1-4 and prints `NEXT: done|ci-fix|park <reason>`. The orchestrator does not call `gh pr merge` itself.
+New: `factoryctl deliver <id>` does one step per call (push, poll, merge) and prints `NEXT: wait|done|reverify|ci-fix|park <reason>`, because a command is cut off after ten minutes and CI can take longer. `deliver --state` publishes the state pull request. The orchestrator does not call `gh pr merge` itself.
 
 **Acceptance:**
 - With a fake `gh`, each outcome above yields the stated stage and reason.

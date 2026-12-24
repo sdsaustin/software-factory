@@ -63,7 +63,7 @@ class Live:
                "--output-format", "json",
                "--permission-mode", self.fx.options.get("permission_mode", "auto"),
                "--settings", json.dumps(settings),
-               "--allowedTools", "Bash(git merge --no-ff factory/*)"]
+               "--allowedTools", "Bash(git merge --no-ff factory/*)", "Bash(python3 factory/factoryctl.py deliver *)"]
         return cmd
 
     def claude_until(self, prompt, predicate, timeout=1800):

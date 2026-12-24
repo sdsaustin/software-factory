@@ -5,6 +5,8 @@ machine runs deterministically. Scenario numbers refer to section 10 of work/upg
 """
 import json
 import shutil
+import subprocess
+import sys
 
 from helpers import FIXTURES, read_json, tree_digest, write_json
 from helpers.jobs import (JOB, SLUG_TEST, SLUGIFY, TS, board, build_commit, events, job, refused, review_files, state,
@@ -536,3 +538,15 @@ def test_interrupted_run_jobs_are_recoverable_but_never_picked_again(fx):
     r = fx.ctl(repo, "recover", JOB, check=False)
     assert r.returncode == 1 and r.stdout.startswith("AMBIGUOUS"), r.stdout
     assert "NEXT: run factoryctl verify" in fx.ctl(repo, "recover", JOB, "--confirmed").stdout
+
+
+def test_concurrent_writers_lose_nothing(fx):
+    repo = toy_project(fx)
+    fx.ctl(repo, "set", 'run={"status":"running","started":"2026-01-01T00:00:00+00:00","jobs_done":0,'
+           '"consecutive_failures":0,"current":null}')
+    ctl = [sys.executable, "-I", str(repo / "factory" / "factoryctl.py")]
+    procs = [subprocess.Popen(ctl + ["set", "run.jobs_done+=1"], cwd=repo, env=fx.env, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.PIPE) for _ in range(24)]
+    errors = [p.communicate()[1] for p in procs]
+    assert not [p.returncode for p in procs if p.returncode], errors
+    assert board(repo)["run"]["jobs_done"] == 24

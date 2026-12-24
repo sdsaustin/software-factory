@@ -68,6 +68,7 @@ ol>li,ul>li{margin:6px 0}
   <tr><td>2.4.1</td><td>Published-interface paths may be bare root source files</td><td>Run init to refresh <code>factoryctl.py</code>. No board migration.</td></tr>
   <tr><td>2.5.0</td><td>Per-agent model and effort (planner on Fable, which may bill to usage credits), a Sonnet sub-orchestrator in runs, <code>factoryctl followups</code></td><td>Run init to refresh <code>factoryctl.py</code> and the guide. No board migration. A per-call effort needs Claude Code 2.1.292 or later.</td></tr>
   <tr><td>2.6.0</td><td>A proposed change to an acceptance criterion now parks the job for you (on by default); <code>run resume</code> finishes interrupted jobs</td><td>Run init to refresh <code>factoryctl.py</code>. No board migration; a job already in flight is not checked.</td></tr>
+  <tr><td>2.7.0</td><td>Optional merging through pull requests with CI; a lock on factory state</td><td>Run init to refresh <code>factoryctl.py</code> and <code>config.json</code>. Pull request delivery stays off unless you turn on <code>delivery.mode: pr</code>. In both modes a new build now clears an earlier approval.</td></tr>
 </table>
 
 <h2 id="plugin">1. Update the plugin</h2>

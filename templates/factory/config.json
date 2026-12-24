@@ -16,5 +16,11 @@
   },
   "audit": {
     "events": true
+  },
+  "delivery": {
+    "mode": "local",
+    "ci_timeout_minutes": 30,
+    "require_checks": true,
+    "check_grace_seconds": 120
   }
 }

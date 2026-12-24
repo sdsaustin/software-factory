@@ -6,7 +6,7 @@ Used whenever a job parks in headless mode (Loop), by `run`, and by `apply`.
 
 **Inbox entry format** (append to `factory/inbox.md`, one per parked job; also add its entry to `inbox.json`, below):
 ```
-## <job id> - <reason: DECISION | ESCALATE | SIGN-OFF | VERIFY FAIL | MERGE BLOCKED | NO TEST COMMAND | NEEDS PR | AGENT FAILURE | SCOPE VIOLATION>
+## <job id> - <reason: DECISION | ESCALATE | SIGN-OFF | VERIFY FAIL | MERGE BLOCKED | NO TEST COMMAND | NEEDS PR | AGENT FAILURE | SCOPE VIOLATION | CI FAIL>
 Blocks: <backlog ids whose depends: name this job's item directly, or none (the dashboard shows the items blocked further down)>
 Why: <1-3 sentences>
 Questions:
@@ -17,11 +17,11 @@ Actions: (only for entries with no questions, e.g. ESCALATE or SIGN-OFF)
 - signoff: <label> (SIGN-OFF entries only, and then the only action)
 Next: <exact command to resume, e.g. answer here, then `/factory rework <id> <note>` or `/factory approve <id>`>
 ```
-For `DECISION`, copy the spec's Open decisions and write `Questions:`, except for a criterion change the builder proposed, where the one question quotes the current criterion and the proposed text, with options `a) accept the change` and `b) keep the criterion`, both with `then` `rework` (the answer is recorded under `## Human amendments`) and none recommended; for `ESCALATE`, the approver's reasons from `decision.md`, with `Questions: none` and the `Actions:` list matching `inbox.json`; for `VERIFY FAIL`, the failing command and last lines; for `MERGE BLOCKED`, the refused command and the refusal, with one recommended `approve` action; for `SCOPE VIOLATION`, the agent and each path it should not have changed, with one `rework` action (never a recommended `approve`: the human inspects the stray changes first); for a merge conflict (stale branch), the conflicting paths and one `rework` action labelled "merge <default branch> into the branch, keep both sides, re-run tests" (an earlier human sign-off stays valid unless the rework changes the signed-off behaviour).
+For `DECISION`, copy the spec's Open decisions and write `Questions:`, except for a criterion change the builder proposed, where the one question quotes the current criterion and the proposed text, with options `a) accept the change` and `b) keep the criterion`, both with `then` `rework` (the answer is recorded under `## Human amendments`) and none recommended; for `ESCALATE`, the approver's reasons from `decision.md`, with `Questions: none` and the `Actions:` list matching `inbox.json`; for `VERIFY FAIL`, the failing command and last lines; for `MERGE BLOCKED`, the refused command and the refusal, with one recommended `approve` action; for `SCOPE VIOLATION`, the agent and each path it should not have changed, with one `rework` action (never a recommended `approve`: the human inspects the stray changes first); for `CI FAIL`, the failing checks and the pull request URL, with one `rework` action; for a merge conflict (stale branch), the conflicting paths and one `rework` action labelled "merge <default branch> into the branch, keep both sides, re-run tests" (an earlier human sign-off stays valid unless the rework changes the signed-off behaviour).
 
 **inbox.json** (you own it; rewrite the whole file whenever an entry is added or resolved, and keep it in step with `inbox.md`): the dashboard renders it as clickable options.
 ```
-{"entries":[{"job":"<id>","reason":"DECISION|ESCALATE|SIGN-OFF|VERIFY FAIL|MERGE BLOCKED|NO TEST COMMAND|NEEDS PR|AGENT FAILURE|SCOPE VIOLATION","conflicts":[],"blocks":["B6"],"why":"1-3 sentences",
+{"entries":[{"job":"<id>","reason":"DECISION|ESCALATE|SIGN-OFF|VERIFY FAIL|MERGE BLOCKED|NO TEST COMMAND|NEEDS PR|AGENT FAILURE|SCOPE VIOLATION|CI FAIL","conflicts":[],"blocks":["B6"],"why":"1-3 sentences",
   "questions":[{"id":1,"text":"...","options":[{"key":"a","label":"...","recommended":true,"then":"approve"},{"key":"b","label":"...","then":"rework"}]}],
   "actions":[{"type":"approve|rework|signoff","label":"...","recommended":false}]}]}
 ```

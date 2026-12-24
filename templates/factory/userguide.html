@@ -158,6 +158,8 @@ th{background:var(--code)}
     For view-only you can still use <code>cd factory &amp;&amp; python3 -m http.server 8000</code>.</li>
 </ol>
 
+<p><b>Merging through pull requests (optional).</b> Set <code>delivery.mode</code> to <code>pr</code> in <code>factory/config.json</code> (init offers this) and the factory pushes each approved job, opens a pull request and merges it once your CI checks pass. It tries one fix when CI is red, then parks the job as <code>CI FAIL</code>. A missing check, a required review or a refused merge parks it as <code>NEEDS PR</code> with the link. Factory records reach the default branch in their own pull request. Push your default branch first: the factory refuses to work on top of unpushed code. Your repository must allow merge commits.</p>
+
 <h2 id="loop">The loop</h2>
 <div class="flow">
   <span class="step">1 Spec</span><span class="arrow">→</span>
