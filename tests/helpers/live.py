@@ -48,6 +48,11 @@ class Live:
     def __exit__(self, *exc):
         moved = self.collect_transcripts()
         print(f"  live output: {self.out} ({len(moved)} transcript folder(s))")
+        report = usage_by_role(self.out / "transcripts")
+        (self.out / "usage.json").write_text(json.dumps(report, indent=2))
+        print(format_usage(report))
+        for line in job_outcomes(self.repo):
+            print("    " + line)
         return False
 
     def claude(self, prompt, cont=False, timeout=1800):
@@ -109,6 +114,74 @@ class Live:
                         events.append({"ts": obj.get("timestamp") or "", "tool": c.get("name"),
                                        "input": c.get("input") or {}, "file": path.name})
         return sorted(events, key=lambda e: e["ts"])
+
+
+# List prices in USD per million tokens: (input, output, cache read). Cache writes cost 1.25x input.
+# For comparing one run with another; it is not a bill.
+PRICES = {"fable": (8, 40, 0.20), "opus": (4, 20, 0.20), "sonnet": (2, 10, 0.10), "haiku": (0.10, 0.50, 0.01)}
+TOKEN_KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
+
+
+def usage_by_role(transcripts):
+    """One row per (role, model): requests, tokens and estimated cost. "main" is the outer session.
+
+    Reads the transcript files and the .meta.json beside each subagent's one (fields as seen on
+    Claude Code 2.1.358, not a documented interface). A message is written on several lines, so
+    requests are counted once per message id.
+    """
+    messages = {}
+    for path in sorted(Path(transcripts).rglob("*.jsonl")):
+        role = "main"
+        if path.name.startswith("agent-"):
+            try:
+                role = json.loads(path.with_suffix(".meta.json").read_text()).get("agentType") or "agent"
+            except (OSError, ValueError):
+                role = "agent"
+        for line in path.read_text(errors="replace").splitlines():
+            try:
+                msg = json.loads(line).get("message")
+                messages[msg["id"]] = (role.split(":")[-1], msg.get("model") or "unknown", msg["usage"])
+            except (ValueError, AttributeError, KeyError, TypeError):
+                continue
+    rows = {}
+    for role, model, usage in messages.values():
+        row = rows.setdefault((role, model), dict({"role": role, "model": model, "requests": 0},
+                                                  **{k: 0 for k in TOKEN_KEYS}))
+        row["requests"] += 1
+        for key in TOKEN_KEYS:
+            row[key] += usage.get(key) or 0
+    for row in rows.values():
+        price = next((p for name, p in PRICES.items() if name in row["model"]), None)
+        fresh, written, read, out = (row[k] for k in TOKEN_KEYS)
+        row["usd"] = None if price is None else round(
+            (fresh * price[0] + written * price[0] * 1.25 + read * price[2] + out * price[1]) / 1e6, 4)
+    return sorted(rows.values(), key=lambda r: -(r["usd"] or 0))
+
+
+def format_usage(report):
+    total = sum(r["usd"] or 0 for r in report)
+    lines = [f"  usage by role (estimated ${total:.2f} at list prices):"]
+    for r in report:
+        cost = "  n/a" if r["usd"] is None else f"${r['usd']:.2f}"
+        share = 100 * (r["usd"] or 0) / total if total else 0
+        lines.append(f"    {cost} {share:3.0f}%  {r['role']:<22} {r['model']:<28} "
+                     f"{r['requests']:>3} requests, {r['output_tokens']} output tokens")
+    return "\n".join(lines)
+
+
+def job_outcomes(repo):
+    """One line per job: what the cost bought (stage, decision, review rounds, verify fixes)."""
+    try:
+        jobs = json.loads((repo / "factory" / "board.json").read_text())["jobs"]
+        events = [json.loads(line) for line in (repo / "factory" / "events.jsonl").read_text().splitlines() if line]
+    except (OSError, ValueError, KeyError):
+        return []
+    out = []
+    for j in jobs:
+        fixes = sum(e.get("job") == j["id"] and e.get("kind") == "verify" and e.get("result") == "FAIL" for e in events)
+        out.append(f"outcome {j['id']}: {j.get('stage')}, decision {j.get('decision')}, "
+                   f"{j.get('round')} review round(s), {fixes} failed verification(s)")
+    return out
 
 
 def role_of(event):

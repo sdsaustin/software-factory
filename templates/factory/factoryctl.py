@@ -22,7 +22,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "2.4.1"           # plugin version this copy shipped with
+VERSION = "2.5.0"           # plugin version this copy shipped with
 BOARD_VERSION = 2
 CONFIG_VERSION = 1
 
@@ -1861,6 +1861,52 @@ def cmd_ready(fac, args):
     return 0
 
 
+def _followups(text):
+    """(follow-up bullets, `Known:` names) from every `## Follow-ups` section of a review or decision file."""
+    bullets, known, inside = [], [], False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("## "):
+            inside = line.lower() == "## follow-ups"
+        elif inside and line.startswith("- "):
+            if line[2:].strip().rstrip(".").lower() != "none":
+                bullets.append(line[2:].strip())
+        elif inside and line.startswith("Known:"):
+            known += [n.strip() for n in line[len("Known:"):].split(";") if n.strip()]
+        elif inside and bullets and raw[:1] in (" ", "\t") and line:
+            bullets[-1] += " " + line
+    return bullets, known
+
+
+def cmd_followups(fac, args):
+    """Read-only: what the job's reviewers and approver deferred. Deduplication stays with the orchestrator."""
+    find_job(fac.load_board(), args.id)
+    folder = fac.dir / "jobs" / args.id
+    rounds = sorted((int(m.group(1)), d) for d in folder.glob("round-*")
+                    for m in [re.fullmatch(r"round-(\d+)", d.name)] if m)
+    files = [d / f"{r}.md" for _, d in rounds for r in REVIEWERS] + [folder / "decision.md"]
+    found = 0
+    for path in files:
+        if not path.is_file():
+            continue
+        bullets, known = _followups(path.read_text(encoding="utf-8", errors="replace"))
+        label = path.relative_to(folder).as_posix()
+        for b in bullets:
+            print(f"NEW {label}: {b}")
+        for k in known:
+            print(f"KNOWN {label}: {k}")
+        found += len(bullets) + len(known)
+    if not found:
+        print(f"{args.id}: no follow-ups")
+        return 0
+    recorded = fac.dir / "followups.md"
+    if recorded.is_file():
+        for line in recorded.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("- "):
+                print(f"RECORDED {line[2:]}")
+    return 0
+
+
 def cmd_event(fac, args):
     board = fac.load_board()
     cfg = fac.load_config()
@@ -2173,6 +2219,8 @@ def main(argv=None):
     p.add_argument("--action-id")
     p.add_argument("--actor", choices=["orchestrator", "human"], default="orchestrator")
     p = sub.add_parser("round", help="record the current round's review and triage files; say what comes next")
+    p.add_argument("id")
+    p = sub.add_parser("followups", help="what the job's reviewers and approver deferred (read-only)")
     p.add_argument("id")
     p = sub.add_parser("verify", help="run the commands on an exact commit and record the evidence")
     p.add_argument("id")

@@ -2,6 +2,7 @@
 name: triager
 description: Triages the reviewers' findings for a round (verify, severity, dismiss, route). Writes factory/jobs/<id>/round-N/triage.md.
 model: sonnet
+effort: low
 tools: Read, Glob, Grep, Bash, Write
 ---
 

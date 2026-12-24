@@ -2,6 +2,7 @@
 name: approver
 description: Final gate for a factory job. Decides APPROVE or ESCALATE. Writes factory/jobs/<id>/decision.md. Does not merge.
 model: opus
+effort: high
 tools: Read, Glob, Grep, Bash, Write
 ---
 

@@ -2,6 +2,7 @@
 name: reviewer-ui
 description: UI design review (layout, consistency, theming, responsiveness) of a factory job. Writes factory/jobs/<id>/round-N/ui.md.
 model: sonnet
+effort: medium
 tools: Read, Glob, Grep, Bash, Write
 ---
 

@@ -30,7 +30,7 @@ th{background:var(--code);white-space:nowrap}
 .callout{border-left:4px solid var(--acc);background:var(--card);padding:8px 14px;border-radius:0 8px 8px 0;margin:12px 0}
 .callout.warn{border-color:var(--warn)}.callout.bad{border-color:var(--chg)}
 .pill{display:inline-block;font-size:11px;padding:0 7px;border-radius:99px;border:1px solid var(--bd);background:var(--card);color:var(--mut)}
-.opus{color:#8a4fff}.sonnet{color:#0a8f9f}
+.fable{color:#c2410c}.opus{color:#8a4fff}.sonnet{color:#0a8f9f}
 figure{margin:12px 0;background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:10px;overflow-x:auto}
 figcaption{font-size:12px;color:var(--mut);margin-top:6px}
 svg text{fill:var(--fg);font:12px system-ui,sans-serif}
@@ -118,8 +118,8 @@ svg .h{font-weight:600;font-size:12.5px}
 │  ├─ plugin.json          plugin manifest (name, version, author, license)
 │  └─ marketplace.json     single-plugin marketplace so the repo is installable (source "./")
 ├─ skills/
-│  ├─ factory/SKILL.md     ORCHESTRATOR core: state tool, write scope, preflight, job loop, approve/rework/recover/cancel/retro
-│  │  run.md  inbox-format.md  apply.md  plan.md   command files, read only when that command runs
+│  ├─ factory/SKILL.md     ORCHESTRATOR core: state tool, write scope, preflight, job loop
+│  │  run.md  inbox-format.md  apply.md  plan.md  commands.md  merge.md  collect-followups.md   read on demand
 │  ├─ init/SKILL.md        project initializer (user-invoked only)
 │  ├─ grill/SKILL.md       decision interviewer (adapted from mattpocock/skills)
 │  └─ brainstorm/SKILL.md  divergent facilitator + MoSCoW narrowing (condensed from BMAD)
@@ -157,7 +157,15 @@ svg .h{font-weight:600;font-size:12.5px}
 <h3>Where the orchestrator runs</h3>
 <p>The <code>factory</code> skill runs in the user's <b>main session</b>. That matters: (a) it can spawn subagents, which subagents cannot do themselves; (b) it can ask the user questions (AskUserQuestion / chat); (c) it can invoke the <code>grill</code> and <code>brainstorm</code> skills, which in turn may dispatch fact-finding subagents.</p>
 <h3>Model assignment</h3>
-<p>Set in each agent's frontmatter (<code>model: opus|sonnet</code>). Opus for judgment-heavy roles (planner, spec-writer, builder, security reviewer, approver); Sonnet for the rest (including the architecture reviewer).</p>
+<p>Each agent's frontmatter sets <code>model</code> (an alias, so it follows new releases) and <code>effort</code>, so its bar does not move with the session's effort setting. <code>CLAUDE_CODE_EFFORT_LEVEL</code>, if set, still overrides both.</p>
+<ul>
+<li><b>Fable, high:</b> planner. It runs rarely and its mistakes reach every later job. Fable costs twice Opus and may bill to usage credits (headless runs do not ask first). If the account cannot use it, the orchestrator spawns the planner on Opus.</li>
+<li><b>Opus, high:</b> security reviewer, architecture reviewer, approver: the gates.</li>
+<li><b>Opus, medium:</b> spec-writer and builder. A verify fix is a fresh builder at <code>high</code>.</li>
+<li><b>Sonnet, medium:</b> code, UX and UI reviewers, and the sub-orchestrator of a run (set on the Agent call in <code>run.md</code>).</li>
+<li><b>Sonnet, low:</b> triager and retro.</li>
+</ul>
+<p>The main session runs whatever model and effort the user chose. A per-call <code>effort</code> needs Claude Code 2.1.292 or later.</p>
 
 <h2 id="diagram">5. System diagram</h2>
 <figure>
@@ -175,7 +183,7 @@ svg .h{font-weight:600;font-size:12.5px}
   <!-- agents -->
   <rect class="box" x="500" y="20" width="270" height="520" rx="12" style="fill:var(--c5)"/><text class="h" x="635" y="42" text-anchor="middle">Subagents (agents/*.md)</text>
   <g>
-    <rect class="box" x="520" y="58" width="230" height="40" rx="7" style="fill:var(--card)"/><text x="635" y="76" text-anchor="middle" class="h">planner (opus)</text><text class="t2" x="635" y="90" text-anchor="middle">PASS 1 · 2 · 3 · DOC</text>
+    <rect class="box" x="520" y="58" width="230" height="40" rx="7" style="fill:var(--card)"/><text x="635" y="76" text-anchor="middle" class="h">planner (fable)</text><text class="t2" x="635" y="90" text-anchor="middle">PASS 1 · 2 · 3 · DOC</text>
     <rect class="box" x="520" y="106" width="230" height="40" rx="7" style="fill:var(--card)"/><text x="635" y="124" text-anchor="middle" class="h">spec-writer (opus)</text><text class="t2" x="635" y="138" text-anchor="middle">spec.md</text>
     <rect class="box" x="520" y="154" width="230" height="40" rx="7" style="fill:var(--card)"/><text x="635" y="172" text-anchor="middle" class="h">builder-&lt;id&gt; (opus)</text><text class="t2" x="635" y="186" text-anchor="middle">code on factory/&lt;id&gt; + build.md</text>
     <rect class="box" x="520" y="202" width="230" height="100" rx="7" style="fill:var(--card)"/><text x="635" y="220" text-anchor="middle" class="h">4 to 5 reviewers (parallel)</text><text class="t2" x="635" y="238" text-anchor="middle">security (opus)</text><text class="t2" x="635" y="252" text-anchor="middle">ux · ui · code (sonnet)</text><text class="t2" x="635" y="270" text-anchor="middle">each writes round-N/&lt;name&gt;.md</text><text class="t2" x="635" y="286" text-anchor="middle">quick: security + code (+ architecture if triggered)</text>
@@ -217,17 +225,17 @@ svg .h{font-weight:600;font-size:12.5px}
 <p>All are in <code>agents/</code>. Tools are restricted in frontmatter. "Writes" lists the only file(s) the agent should write.</p>
 <table>
 <tr><th>Agent</th><th>Model</th><th>Tools</th><th>Writes</th><th>Output contract</th><th>Spawned in</th></tr>
-<tr><td><b>planner</b></td><td class="opus">opus</td><td>Read Glob Grep Bash Write WebSearch WebFetch</td><td>PASS 1: <code>docs/vision.md</code> <code>product-brief.md</code> <code>open-questions.md</code><br>PASS 2A (when the plan has a domain): <code>docs/domain/l1-context.md</code> <code>contexts/&lt;ctx&gt;.md</code> <code>glossary.md</code> <code>ownership.json</code><br>PASS 2: <code>architecture.md</code> <code>decisions.md</code><br>PASS 3: <code>epics.md</code> <code>factory/backlog.md</code> <code>claude-md-proposal.md</code><br>PASS DOC: <code>architecture.md</code> <code>decisions.md</code> <code>open-questions.md</code> <code>claude-md-proposal.md</code> and the inferred <code>docs/domain/</code> files<br>FEATURE &lt;slug&gt; PASS 1: <code>docs/features/&lt;slug&gt;/brief.md</code> <code>open-questions.md</code><br>FEATURE PASS 2: appends to <code>decisions.md</code> <code>architecture.md</code> and, when the feature changes the model, <code>docs/domain/</code>; <code>open-questions.md</code><br>FEATURE PASS 3: appends to <code>epics.md</code> <code>factory/backlog.md</code>; <code>claude-md-proposal.md</code></td><td><code>open-questions.md</code> line 1 <code>QUESTIONS: n</code></td><td>plan, document</td></tr>
-<tr><td><b>spec-writer</b></td><td class="opus">opus</td><td>Read Glob Grep Bash Write</td><td><code>jobs/&lt;id&gt;/spec.md</code></td><td>Sections incl. <code>Track: quick|full</code>, <code>Contexts:</code> (domain projects), numbered ACs, Baseline, Open decisions, Red-team notes (full only)</td><td>job step 1</td></tr>
-<tr><td><b>builder</b></td><td class="opus">opus</td><td>Read Glob Grep Bash Write Edit</td><td>product code + tests on <code>factory/&lt;id&gt;</code>; <code>jobs/&lt;id&gt;/build.md</code></td><td>AC→evidence table, SHAs; later rounds append <code>## Round N</code></td><td>job step 3; resumed via SendMessage</td></tr>
-<tr><td><b>reviewer-security</b></td><td class="opus">opus</td><td>Read Glob Grep Bash Write</td><td><code>round-N/security.md</code></td><td>line 1 <code>VERDICT: PASS|CHANGES</code></td><td>job step 4</td></tr>
-<tr><td><b>reviewer-ux</b></td><td class="sonnet">sonnet</td><td>same</td><td><code>round-N/ux.md</code></td><td>VERDICT; <code>N/A: reason</code> allowed</td><td>step 4 (full, unless skipped; quick if <code>Extra reviewers</code>)</td></tr>
-<tr><td><b>reviewer-ui</b></td><td class="sonnet">sonnet</td><td>same</td><td><code>round-N/ui.md</code></td><td>VERDICT; <code>N/A</code> allowed</td><td>step 4 (full, unless skipped; quick if <code>Extra reviewers</code>)</td></tr>
-<tr><td><b>reviewer-code</b></td><td class="sonnet">sonnet</td><td>same</td><td><code>round-N/code.md</code></td><td>VERDICT + FINDINGS; reads <code>verify.md</code>, runs only targeted tests</td><td>step 4</td></tr>
-<tr><td><b>reviewer-architecture</b></td><td class="sonnet">sonnet</td><td>same</td><td><code>round-N/architecture.md</code></td><td>VERDICT + FINDINGS; checks the diff against <code>docs/domain/</code>: dependency direction, access through published interfaces, data ownership, invariants, glossary language, scope workarounds</td><td>step 4: always on full when <code>docs/domain/l1-context.md</code> exists; on quick only when <code>factoryctl</code> finds a trigger (published-interface path, <code>_shared</code> path, <code>docs/domain/</code>, forbidden synonym added, or not exactly one context)</td></tr>
-<tr><td><b>triager</b></td><td class="sonnet">sonnet</td><td>Read Glob Grep Bash Write</td><td><code>round-N/triage.md</code></td><td>line 1 <code>TRIAGE: CLEAN|PATCH|DECISION</code>, then table reviewer|file:line|severity|route|reason</td><td>step 5</td></tr>
-<tr><td><b>approver</b></td><td class="opus">opus</td><td>Read Glob Grep Bash Write</td><td><code>jobs/&lt;id&gt;/decision.md</code></td><td>line 1 <code>APPROVE|ESCALATE</code>; never merges; relies on <code>verify.md</code>, so a denied shell is not grounds to escalate</td><td>step 6</td></tr>
-<tr><td><b>retro</b></td><td class="sonnet">sonnet</td><td>Read Glob Grep Write</td><td><code>factory/retro-proposal.md</code></td><td>learnings lines, CLAUDE.md pitfall candidates, process tweaks</td><td>retro</td></tr>
+<tr><td><b>planner</b></td><td class="fable">fable · high</td><td>Read Glob Grep Bash Write WebSearch WebFetch</td><td>PASS 1: <code>docs/vision.md</code> <code>product-brief.md</code> <code>open-questions.md</code><br>PASS 2A (when the plan has a domain): <code>docs/domain/l1-context.md</code> <code>contexts/&lt;ctx&gt;.md</code> <code>glossary.md</code> <code>ownership.json</code><br>PASS 2: <code>architecture.md</code> <code>decisions.md</code><br>PASS 3: <code>epics.md</code> <code>factory/backlog.md</code> <code>claude-md-proposal.md</code><br>PASS DOC: <code>architecture.md</code> <code>decisions.md</code> <code>open-questions.md</code> <code>claude-md-proposal.md</code> and the inferred <code>docs/domain/</code> files<br>FEATURE &lt;slug&gt; PASS 1: <code>docs/features/&lt;slug&gt;/brief.md</code> <code>open-questions.md</code><br>FEATURE PASS 2: appends to <code>decisions.md</code> <code>architecture.md</code> and, when the feature changes the model, <code>docs/domain/</code>; <code>open-questions.md</code><br>FEATURE PASS 3: appends to <code>epics.md</code> <code>factory/backlog.md</code>; <code>claude-md-proposal.md</code></td><td><code>open-questions.md</code> line 1 <code>QUESTIONS: n</code></td><td>plan, document</td></tr>
+<tr><td><b>spec-writer</b></td><td class="opus">opus · medium</td><td>Read Glob Grep Bash Write</td><td><code>jobs/&lt;id&gt;/spec.md</code></td><td>Sections incl. <code>Track: quick|full</code>, <code>Contexts:</code> (domain projects), numbered ACs, Baseline, Open decisions, Red-team notes (full only)</td><td>job step 1</td></tr>
+<tr><td><b>builder</b></td><td class="opus">opus · medium</td><td>Read Glob Grep Bash Write Edit</td><td>product code + tests on <code>factory/&lt;id&gt;</code>; <code>jobs/&lt;id&gt;/build.md</code></td><td>AC→evidence table, SHAs; later rounds append <code>## Round N</code></td><td>job step 3; resumed via SendMessage</td></tr>
+<tr><td><b>reviewer-security</b></td><td class="opus">opus · high</td><td>Read Glob Grep Bash Write</td><td><code>round-N/security.md</code></td><td>line 1 <code>VERDICT: PASS|CHANGES</code></td><td>job step 4</td></tr>
+<tr><td><b>reviewer-ux</b></td><td class="sonnet">sonnet · medium</td><td>same</td><td><code>round-N/ux.md</code></td><td>VERDICT; <code>N/A: reason</code> allowed</td><td>step 4 (full, unless skipped; quick if <code>Extra reviewers</code>)</td></tr>
+<tr><td><b>reviewer-ui</b></td><td class="sonnet">sonnet · medium</td><td>same</td><td><code>round-N/ui.md</code></td><td>VERDICT; <code>N/A</code> allowed</td><td>step 4 (full, unless skipped; quick if <code>Extra reviewers</code>)</td></tr>
+<tr><td><b>reviewer-code</b></td><td class="sonnet">sonnet · medium</td><td>same</td><td><code>round-N/code.md</code></td><td>VERDICT + FINDINGS; reads <code>verify.md</code>, runs only targeted tests</td><td>step 4</td></tr>
+<tr><td><b>reviewer-architecture</b></td><td class="opus">opus · high</td><td>same</td><td><code>round-N/architecture.md</code></td><td>VERDICT + FINDINGS; checks the diff against <code>docs/domain/</code>: dependency direction, access through published interfaces, data ownership, invariants, glossary language, scope workarounds</td><td>step 4: always on full when <code>docs/domain/l1-context.md</code> exists; on quick only when <code>factoryctl</code> finds a trigger (published-interface path, <code>_shared</code> path, <code>docs/domain/</code>, forbidden synonym added, or not exactly one context)</td></tr>
+<tr><td><b>triager</b></td><td class="sonnet">sonnet · low</td><td>Read Glob Grep Bash Write</td><td><code>round-N/triage.md</code></td><td>line 1 <code>TRIAGE: CLEAN|PATCH|DECISION</code>, then table reviewer|file:line|severity|route|reason</td><td>step 5</td></tr>
+<tr><td><b>approver</b></td><td class="opus">opus · high</td><td>Read Glob Grep Bash Write</td><td><code>jobs/&lt;id&gt;/decision.md</code></td><td>line 1 <code>APPROVE|ESCALATE</code>; never merges; relies on <code>verify.md</code>, so a denied shell is not grounds to escalate</td><td>step 6</td></tr>
+<tr><td><b>retro</b></td><td class="sonnet">sonnet · low</td><td>Read Glob Grep Write</td><td><code>factory/retro-proposal.md</code></td><td>learnings lines, CLAUDE.md pitfall candidates, process tweaks</td><td>retro</td></tr>
 </table>
 <h3 id="templates">6.3 Templates</h3>
 <table>
@@ -571,7 +579,7 @@ factory/
 <h2 id="config">11. Tunables</h2>
 <table>
 <tr><th>What</th><th>Where</th><th>Current value / note</th></tr>
-<tr><td>Agent models</td><td>frontmatter <code>model:</code> in <code>agents/*.md</code></td><td>opus: planner, spec-writer, builder, security, approver. sonnet: ux, ui, code, triager, retro</td></tr>
+<tr><td>Agent models and effort</td><td>frontmatter <code>model:</code> and <code>effort:</code> in <code>agents/*.md</code>; the sub-orchestrator in <code>run.md</code>; the verify fix in <code>SKILL.md</code></td><td>fable/high: planner. opus/high: security, architecture, approver. opus/medium: spec-writer, builder (verify fix: high). sonnet/medium: code, ux, ui, sub-orchestrator. sonnet/low: triager, retro</td></tr>
 <tr><td>Agent tools</td><td>frontmatter <code>tools:</code></td><td>Reviewers have Bash+Write (needed to run tests and write their file) but are told not to edit code</td></tr>
 <tr><td>Review round cap</td><td>orchestrator Loop step 5, rework</td><td>2; rework grants 2 more</td></tr>
 <tr><td>Plan/document re-run cap</td><td><code>plan.md</code></td><td>3 per pass</td></tr>
@@ -722,6 +730,7 @@ claude -p "/software-factory:brainstorm …" --plugin-dir $PL                   
 <tr><td>2.3.0</td><td>Planner contract (FR-6): PASS 2 and DOC write <code>## Components and boundaries</code>, <code>## Quality attributes</code> (security, privacy, observability, reliability, support), <code>## Run and test commands</code> with exact backticked commands, and <code>## Core and extension seams</code> for an accelerator; FEATURE PASS 2 the same as <code>###</code> subsections of its feature section; every decision carries <code>Status: accepted|assumed|inferred</code>, Context and Consequences. New read-only <code>factoryctl plan-check</code> gates passes 2, 3 and DOC (also backlog ids and earlier-only dependencies) and lists assumed decisions for the human. Dashboard: a status tab per job (worktree, verified commit, scope block, history from <code>events.jsonl</code>) and a Health panel backed by a read-only <code>GET /api/doctor</code>. The orchestrator skill is split: <code>SKILL.md</code> (41 KB, was 66 KB) plus <code>run.md</code>, <code>inbox-format.md</code>, <code>apply.md</code> and <code>plan.md</code>, read only when their command runs. Live suite gains an unattended planning scenario.</td></tr>
 <tr><td>2.4.0</td><td>Domain architecture: <code>docs/domain/</code> holds the L1 context map, one L2 file per bounded context, a glossary and <code>ownership.json</code>; planner PASS 2A (and as-is inference in DOC); <code>plan-check --pass 2A</code> plus container, <code>Bounded-context:</code>, epic and <code>[ctx:]</code> checks; jobs carry <code>contexts</code> and the builder scope check blocks edits to other contexts' paths; <code>reviewer-architecture</code> (always on full, triggered on quick); <code>doctor</code> freshness checks and a Contexts panel on the dashboard. All of it applies only when <code>docs/domain/l1-context.md</code> exists.</td></tr>
 <tr><td>2.4.1</td><td>Published-interface paths: a bare root source file (such as <code>app.py</code>) counts as a path, so changes to it trigger <code>reviewer-architecture</code> on quick jobs.</td></tr>
+<tr><td>2.5.0</td><td>Model tuning for Claude 5.6: every agent sets <code>model</code> and <code>effort</code> (planner on Fable); the run sub-orchestrator is Sonnet; a verify fix is a fresh builder at high effort. <code>SKILL.md</code> split into <code>commands.md</code>, <code>merge.md</code> and <code>collect-followups.md</code>; <code>factoryctl followups</code>. The builder lists existing tests it changed and the code reviewer checks them; the UX reviewer runs CLI and server changes. Live tests report usage per role.</td></tr>
 </table>
 
 <h2 id="glossary">17. Glossary</h2>

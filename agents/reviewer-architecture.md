@@ -2,6 +2,7 @@
 name: reviewer-architecture
 description: Architecture review of a factory job's diff against the project's bounded contexts, context map and ubiquitous language. Writes factory/jobs/<id>/round-N/architecture.md. Runs only when docs/domain/ exists.
 model: opus
+effort: high
 tools: Read, Glob, Grep, Bash, Write
 ---
 

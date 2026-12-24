@@ -52,7 +52,10 @@ def _check_scopes(repo, job):
     """Every agent the job ran was checked, and none overstepped."""
     scope = [e for e in _events(repo, job) if e["kind"] == "scope"]
     roles = {e["role"] for e in scope}
-    assert {"spec-writer", "builder", "reviewers", "approver"} <= roles, f"scope checks seen: {sorted(roles)}"
+    need = {"spec-writer", "builder", "reviewers"}
+    if job.get("decision"):  # a job triage sends to the human is parked before any approver runs
+        need.add("approver")
+    assert need <= roles, f"scope checks seen: {sorted(roles)}"
     assert all(e["result"] == "ok" for e in scope), [e for e in scope if e["result"] != "ok"]
 
 
@@ -114,6 +117,9 @@ def test_red_build_gets_a_verify_fix_before_review(fx):
     assert fail < log.index(("verify", "PASS")) < review, f"reviewers started before the verify fix passed: {log}"
     assert ("transition", "build") in log[fail:review], log
     _check_scopes(repo, job)
+    efforts = [e["input"].get("effort") for e in live.tool_events()
+               if e["tool"] in ("Agent", "Task") and role_of(e) == "builder"]
+    assert efforts[-1:] == ["high"], f"the verify fix should be a fresh builder at high effort, saw {efforts}"
     first_review = min((jobdir / "round-1" / f"{s}.md").stat().st_mtime
                        for s in REVIEW_FILES if (jobdir / "round-1" / f"{s}.md").exists())
     assert sentinel.stat().st_mtime < first_review, "a reviewer wrote its file before the failing verify"

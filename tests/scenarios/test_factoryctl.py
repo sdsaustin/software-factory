@@ -458,3 +458,25 @@ def test_migrate_refuses_a_job_without_a_stage(fx):
     write_json(repo / "factory" / "board.json", old)
     out = refused(fx, repo, "migrate", "--apply")
     assert "missing stage" in out
+
+
+def test_followups_lists_deferred_work_without_writing(fx):
+    """Every round's reviewers and the approver, plus what is already recorded; nothing is changed."""
+    repo = toy_project(fx)
+    to_verified(fx, repo)
+    folder = repo / "factory" / "jobs" / JOB
+    for n, name, body in ((1, "code", "- textkit.py:3: no docstring,\n  so callers guess\nKnown: slow path; old name\n"),
+                          (1, "security", "- None\n"),
+                          (2, "ux", "- textkit.py:9: unclear error\n\n## Other\n- not a follow-up\n")):
+        (folder / f"round-{n}").mkdir(parents=True, exist_ok=True)
+        (folder / f"round-{n}" / f"{name}.md").write_text(f"VERDICT: PASS\nFINDINGS: 0\n\n## Follow-ups\n{body}")
+    (folder / "decision.md").write_text("APPROVE\n\n## Follow-ups\n- textkit.py:1: unused import\n")
+    (repo / "factory" / "followups.md").write_text("# Follow-ups\n\n- [000-old] textkit.py:3: no docstring\n")
+    before = state(repo)
+    out = fx.ctl(repo, "followups", JOB).stdout.splitlines()
+    assert out == ["NEW round-1/code.md: textkit.py:3: no docstring, so callers guess",
+                   "KNOWN round-1/code.md: slow path", "KNOWN round-1/code.md: old name",
+                   "NEW round-2/ux.md: textkit.py:9: unclear error",
+                   "NEW decision.md: textkit.py:1: unused import",
+                   "RECORDED [000-old] textkit.py:3: no docstring"], out
+    assert state(repo) == before, "followups must be read-only"

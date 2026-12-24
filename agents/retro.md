@@ -2,6 +2,7 @@
 name: retro
 description: Retrospective over finished factory jobs. Proposes learnings and project-context pitfalls. Writes factory/retro-proposal.md.
 model: sonnet
+effort: low
 tools: Read, Glob, Grep, Write
 ---
 

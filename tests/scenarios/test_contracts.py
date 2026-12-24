@@ -75,7 +75,8 @@ def test_agents_have_valid_frontmatter(fx):
         fm = _frontmatter(path)
         assert fm.get("name") == path.stem, f"{path.name}: name {fm.get('name')!r}"
         assert fm.get("description"), f"{path.name}: no description"
-        assert fm.get("model") in {"opus", "sonnet", "haiku"}, f"{path.name}: model {fm.get('model')!r}"
+        assert fm.get("model") in {"fable", "opus", "sonnet", "haiku"}, f"{path.name}: model {fm.get('model')!r}"
+        assert fm.get("effort") in {"low", "medium", "high", "xhigh", "max"}, f"{path.name}: effort {fm.get('effort')!r}"
         assert fm.get("tools"), f"{path.name}: no tools"
     for path in sorted((REPO / "skills").glob("*/SKILL.md")):
         fm = _frontmatter(path)

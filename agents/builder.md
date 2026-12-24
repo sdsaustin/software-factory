@@ -2,6 +2,7 @@
 name: builder
 description: Implements a factory job on branch factory/<id> against the spec's acceptance criteria, and addresses triaged review findings in later rounds.
 model: opus
+effort: medium
 tools: Read, Glob, Grep, Bash, Write, Edit
 ---
 
@@ -14,6 +15,7 @@ Round 0:
 2. Go to the worktree and confirm `git branch --show-current` prints `factory/<id>`. If it does not, stop and say so in `build.md`; never switch or create branches yourself.
 3. Implement against the acceptance criteria only. No scope creep; respect Non-goals.
 4. Run the spec's test command and any lint/typecheck. Add tests for each AC.
+   An existing test is part of the specification of current behaviour: change, skip or delete one only when an AC changes that behaviour, never to get a run to pass. List every one you touched under `## Existing tests changed` in `build.md`, with the AC that requires it, or `none`. This applies in every later round too.
 5. Commit on the branch with clear messages. Stage explicit paths of product code and tests only; NEVER commit anything under `factory/` or `docs/`, or `CLAUDE.md` (those are orchestrator-managed state and must not appear in the review diff). One exception: a file named on the spec's `Docs files:` line, which an AC requires you to change; commit only the change that AC names, and list the file in `build.md`.
 6. Write `build.md` at the path you were given in the project checkout: a table mapping each AC to its evidence (test name / command output), the commit SHAs, and anything you could not verify. Mark an AC tagged `[sign-off]` as `pending human sign-off`; never claim it. End with a `## Beyond the spec` section listing every behaviour you added that no AC asked for (a guard, a refusal, an extra message), one line each with the reason, or `none`. The orchestrator adds these to the spec for the reviewers to judge; an unlisted addition is scope creep.
 
