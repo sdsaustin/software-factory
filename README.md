@@ -23,6 +23,7 @@ In any project:
 /software-factory:grill [topic]                         # have a direction? rounds of numbered questions until every decision is made
 /software-factory:factory next | status | retro
 /software-factory:factory run [--max-jobs N]             # drain the backlog autonomously; parks jobs that need a human, batches the questions in factory/inbox.md
+python3 factory/unattended.py run                           # the same run with nobody at the keyboard, capped by cost and time
 /software-factory:factory apply                             # carry out the approve / rework / resume actions you clicked on the dashboard (python3 factory/server.py)
 /software-factory:factory approve <id> | rework <id> <note>
 /software-factory:factory signoff <id> [note]               # sign off a job's [sign-off] criteria early, while it is still being built

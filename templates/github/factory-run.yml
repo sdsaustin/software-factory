@@ -1,0 +1,56 @@
+# Runs the software factory unattended on a GitHub runner. Copy to .github/workflows/factory-run.yml.
+#
+# Needs delivery.mode "pr" in factory/config.json and two repository secrets you create yourself:
+#   CLAUDE_CODE_OAUTH_TOKEN  printed by `claude setup-token` (your subscription)
+#   FACTORY_GITHUB_TOKEN     a fine-grained token for this repository: Contents and Pull requests read/write,
+#                            Actions read (add Workflows read/write only if jobs may change workflow files)
+# The default GITHUB_TOKEN is not enough: CI on a pull request it opens waits for someone to approve it.
+# Spending is capped by unattended.max_usd and max_minutes in factory/config.json.
+name: factory-run
+on:
+  schedule:
+    - cron: "0 3 * * 1-5"
+  workflow_dispatch:
+concurrency:
+  group: factory-run
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 285  # above unattended.max_minutes, leaving time to save
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: project
+          fetch-depth: 0
+          token: ${{ secrets.FACTORY_GITHUB_TOKEN }}
+      - uses: actions/checkout@v4
+        with:
+          repository: sdsaustin/software-factory
+          ref: __PLUGIN_REF__
+          path: plugin
+      # Add the steps your project needs to run its tests (language setup, dependencies) here.
+      - name: Install Claude Code
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Set the commit identity
+        working-directory: project
+        run: |
+          git config user.name "software-factory"
+          git config user.email "software-factory@users.noreply.github.com"
+      - name: Run the factory
+        working-directory: project
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          GH_TOKEN: ${{ secrets.FACTORY_GITHUB_TOKEN }}
+          DISABLE_AUTOUPDATER: "1"
+        run: python3 factory/unattended.py run --plugin-dir ../plugin
+      - name: Save what an interrupted run left
+        if: always()
+        working-directory: project
+        env:
+          GH_TOKEN: ${{ secrets.FACTORY_GITHUB_TOKEN }}
+        run: python3 factory/unattended.py save

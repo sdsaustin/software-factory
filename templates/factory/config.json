@@ -22,5 +22,11 @@
     "ci_timeout_minutes": 30,
     "require_checks": true,
     "check_grace_seconds": 120
+  },
+  "unattended": {
+    "credential": "subscription",
+    "max_usd": 20,
+    "max_minutes": 240,
+    "notify_command": null
   }
 }

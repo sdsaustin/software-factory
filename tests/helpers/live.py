@@ -164,7 +164,12 @@ def usage_by_role(transcripts):
         for line in path.read_text(errors="replace").splitlines():
             try:
                 msg = json.loads(line).get("message")
-                messages[msg["id"]] = (role.split(":")[-1], msg.get("model") or "unknown", msg["usage"])
+                name, usage = role.split(":")[-1], msg["usage"]
+                messages[msg["id"]] = (name, msg.get("model") or "unknown", usage)
+                # An advisor call is billed on its own model and appears only here, not in the totals above it.
+                for n, extra in enumerate(usage.get("iterations") or []):
+                    if extra.get("type") == "advisor_message":
+                        messages[f"{msg['id']}/{n}"] = (f"advisor ({name})", extra.get("model") or "unknown", extra)
             except (ValueError, AttributeError, KeyError, TypeError):
                 continue
     rows = {}

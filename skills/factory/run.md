@@ -4,6 +4,8 @@
 
 The OUTER loop: work through the whole backlog and involve the human only when required. State lives on disk (`board.json` `run`, `backlog.md`, `inbox.md`), so a crashed or restarted run resumes with `/factory run resume`. Preconditions: Preflight, a non-empty backlog, no plan in progress (`plan` missing or its status `done`; a backlog the human wrote by hand needs no plan), and a working test command, unless the first READY item is the scaffold or test-harness job that establishes it.
 
+**Unattended** (`--unattended`, added by `factory/unattended.py`): nobody can answer. Never ask a question and never offer the grill or `run resume` at the end. `run resume` here needs no confirmation: the wrapper's lock is it, so no other runner is working. Everything that would need the human parks or goes in the inbox and the final report.
+
 **Start**: if there are pending dashboard actions (see `apply.md`), run Apply first. If `run.status` is `running` or `stopped` and the command is not `resume`, show it and ask. For `resume` of such a run, follow **Resume** below. Otherwise `factoryctl set 'run={"status":"running","started":"<now, UTC>","max_jobs":<flag or null>,"budget_minutes":<flag or null>,"until":<flag or null>,"jobs_done":0,"consecutive_failures":0,"stop_reason":null,"current":null}'`. Create `factory/inbox.md` with a `# Inbox` heading if missing.
 
 **Resume** (`run resume`, when `run.status` is `running` or `stopped`): keep `jobs_done`, and set `factoryctl set run.status=running run.stop_reason=null run.consecutive_failures=0 run.started=<now, UTC>`; flags given now replace the recorded ones. Then finish what was interrupted before picking anything new, because `ready` never offers an item that already has a job:

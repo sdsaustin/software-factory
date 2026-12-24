@@ -23,7 +23,8 @@ def test_init_copies_exactly_these_files(fx):
     """init step 2 and upgrade U3 name these files; a new template must be added to both."""
     shipped = sorted(p.name for p in FACTORY_TEMPLATES.iterdir() if p.is_file())
     assert shipped == ["backlog.md", "board.json", "config.json", "dashboard.html", "events.jsonl", "factoryctl.py",
-                       "learnings.md", "server.py", "userguide.html"]
+                       "learnings.md", "server.py", "unattended.py",
+                       "userguide.html"]
     init = (TEMPLATES.parent / "skills" / "init" / "SKILL.md").read_text()
     for name in shipped:
         assert f"`{name}`" in init, name

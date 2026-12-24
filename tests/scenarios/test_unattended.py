@@ -1,0 +1,251 @@
+"""Unattended runs (FR-2): tests/fake_claude.py stands in for `claude`, tests/fake_gh.py for `gh`."""
+import json
+import os
+import shutil
+import sys
+import time
+
+from helpers import read_json, write_json
+from helpers.fixture import FACTORY_TEMPLATES, REPO
+from helpers.jobs import JOB, board, job
+from helpers.projects import toy_project
+from helpers.server import load_module
+
+CREDENTIALS = ("CI", "GITHUB_ACTIONS", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
+
+
+def _shim(fx, folder, name, script):
+    path = folder / name
+    path.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{REPO / "tests" / script}" "$@"\n')
+    path.chmod(0o755)
+
+
+def _setup(fx, plan=None, pr=False, **settings):
+    repo = toy_project(fx)
+    cfg_path = repo / "factory" / "config.json"
+    cfg = read_json(cfg_path)
+    cfg["unattended"] = dict(cfg["unattended"], notify_command=f"cat > {fx.root}/notified.json", **settings)
+    if pr:
+        cfg["delivery"].update(mode="pr", check_grace_seconds=0)
+    write_json(cfg_path, cfg)
+    fx.git(repo, "commit", "-qam", "factory: settings")
+    for name in CREDENTIALS:
+        fx.env.pop(name, None)
+    fake = fx.root / "fake"
+    fake.mkdir()
+    write_json(fake / "plan.json", plan or {"steps": ["finish"]})
+    _shim(fx, fake, "claude", "fake_claude.py")
+    fx.env.update(PATH=f"{fake}{os.pathsep}{fx.env['PATH']}", FAKE_CLAUDE=str(fake))
+    if pr:
+        origin = fx.root / "origin.git"
+        fx.git(repo, "clone", "-q", "--bare", str(repo), str(origin))
+        fx.git(repo, "remote", "add", "origin", str(origin))
+        _shim(fx, fake, "gh", "fake_gh.py")
+        fx.env.update(FAKE_GH=str(fake), FAKE_GH_ORIGIN=str(origin))
+    return repo, fake
+
+
+def _wrapper(fx, repo, *args, **env):
+    r = fx.run([sys.executable, str(repo / "factory" / "unattended.py"), *(args or ["run"])], cwd=repo,
+               env=dict(fx.env, **env), check=False, timeout=120)
+    lines = r.stdout.strip().splitlines()
+    summary = json.loads(lines[-1]) if lines and lines[-1].startswith("{") else None
+    return r, summary
+
+
+def _calls(fake):
+    log = fake / "calls.jsonl"
+    return [json.loads(ln) for ln in log.read_text().splitlines()] if log.exists() else []
+
+
+def test_finished_run_with_a_parked_job(fx):
+    repo, fake = _setup(fx, {"steps": ["park", "finish"]})
+    r, summary = _wrapper(fx, repo, ANTHROPIC_API_KEY="shell-key", ANTHROPIC_AUTH_TOKEN="shell-token")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert summary == {"done": [], "parked": [{"id": JOB, "reason": "DECISION"}], "pull_requests": [],
+                       "cost_usd": 1.25, "denied_tools": ["Bash"], "run_status": "done", "status": "finished"}
+    sent = (fx.root / "notified.json").read_text()
+    assert json.loads(sent) == summary and "LEAKED" not in sent + r.stdout + r.stderr
+    call = _calls(fake)[0]
+    argv = call["argv"]
+    assert argv[:2] == ["-p", "/software-factory:factory run --unattended --budget 216"]
+    assert argv[argv.index("--permission-mode") + 1] == "auto"
+    assert argv[argv.index("--permission-prompts") + 1] == "none"
+    assert argv[argv.index("--max-budget-usd") + 1] == "20"
+    assert argv[argv.index("--allowedTools") + 1:] == ["Bash(git merge --no-ff factory/*)",
+                                                        "Bash(python3 factory/factoryctl.py deliver *)"]
+    assert "bypassPermissions" not in argv and "--bare" not in argv and "--plugin-dir" not in argv
+    assert not [k for k in call["env"] if k.startswith("ANTHROPIC")], "no key reaches claude on a subscription"
+    assert call["env"]["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"] == str(240 * 60000)
+    assert not (repo / "factory" / "__pycache__").exists()
+
+
+def test_runs_that_did_not_finish(fx):
+    repo, fake = _setup(fx)
+    assert _wrapper(fx, repo)[0].returncode == 0
+    for plan, why in (({"steps": []}, "without finishing a run"),
+                      ({"steps": [], "exit": 1, "result": {"subtype": "error_max_budget_usd", "is_error": True}},
+                       "spending cap"),
+                      ({"steps": ["finish"], "result": {"is_error": True}}, "claude failed")):
+        write_json(fake / "plan.json", plan)
+        r, summary = _wrapper(fx, repo)
+        assert r.returncode == 1 and summary["status"] == "failed" and why in summary["reason"], (plan, summary)
+
+
+def test_an_interrupted_run_is_resumed_but_not_under_a_live_session(fx):
+    repo, fake = _setup(fx, {"steps": []})
+    fx.ctl(repo, "set", 'run={"status":"running","started":"2026-01-01T00:00:00+00:00","current":null,"jobs_done":0}')
+    fx.ctl(repo, "job-new", JOB, "--title", "Add slugify", "--item", "B1")
+    r, summary = _wrapper(fx, repo)
+    assert r.returncode == 2 and "last 15 minutes" in summary["reason"] and not _calls(fake)
+    log = repo / "factory" / "events.jsonl"
+    log.write_text("".join(json.dumps(dict(json.loads(ln), at="2026-01-01T00:00:00+00:00")) + "\n"
+                           for ln in log.read_text().splitlines()))
+    write_json(fake / "plan.json", {"steps": ["finish"]})
+    assert _wrapper(fx, repo)[0].returncode == 0
+    assert _calls(fake)[0]["argv"][1].startswith("/software-factory:factory run resume --unattended")
+
+
+def _age_events(repo):
+    log = repo / "factory" / "events.jsonl"
+    log.write_text("".join(json.dumps(dict(json.loads(ln), at="2026-01-01T00:00:00+00:00")) + "\n"
+                           for ln in log.read_text().splitlines()))
+
+
+def test_a_local_pr_mode_resume_is_not_blocked_by_its_own_restore(fx):
+    repo, fake = _setup(fx, {"steps": ["midjob"], "exit": 1}, pr=True)
+    assert _wrapper(fx, repo)[0].returncode == 1
+    _age_events(repo)
+    before = (repo / "factory" / "events.jsonl").read_text()
+    write_json(fake / "plan.json", {"steps": []})
+    r, summary = _wrapper(fx, repo)
+    assert len(_calls(fake)) == 2, summary
+    assert _calls(fake)[1]["argv"][1].startswith("/software-factory:factory run resume")
+    assert (repo / "factory" / "events.jsonl").read_text() == before, "a present worktree is left alone"
+
+
+def test_a_runner_never_starts_from_stale_state(fx):
+    repo, fake = _setup(fx, pr=True)
+    origin, other = fx.root / "origin.git", fx.root / "other"
+    (repo / "factory" / "learnings.md").write_text("from the last run\n")
+    fx.git(repo, "commit", "-qam", "factory: record")
+    fx.ctl(repo, "deliver", "--state")  # opens the state pull request
+    fx.git(fx.root, "clone", "-q", str(origin), str(other))
+    (other / "factory" / "learnings.md").write_text("something else\n")
+    fx.git(other, "commit", "-qam", "factory: record")
+    fx.git(other, "push", "-q", "origin", "main")
+    r, summary = _wrapper(fx, other, "run", "--plugin-dir", str(REPO), CI="true", CLAUDE_CODE_OAUTH_TOKEN="t")
+    assert r.returncode == 2 and "conflicts with" in summary["reason"] and not _calls(fake), summary
+
+
+def test_nothing_to_do_costs_nothing(fx):
+    repo, fake = _setup(fx)
+    backlog = repo / "factory" / "backlog.md"
+    backlog.write_text(backlog.read_text().replace("- [ ] B1", "- [x] B1"))
+    r, summary = _wrapper(fx, repo)
+    assert r.returncode == 0 and summary["status"] == "nothing to do" and not _calls(fake)
+
+
+def test_refusals_start_nothing(fx):
+    repo, fake = _setup(fx)
+    r, summary = _wrapper(fx, repo, CI="true", CLAUDE_CODE_OAUTH_TOKEN="t")
+    assert r.returncode == 2 and "delivery.mode is local" in summary["reason"]
+    assert json.loads((fx.root / "notified.json").read_text()) == summary
+    cfg_path = repo / "factory" / "config.json"
+    cfg = read_json(cfg_path)
+    cfg["unattended"]["credential"] = "api_key"
+    write_json(cfg_path, cfg)
+    r, summary = _wrapper(fx, repo)
+    assert r.returncode == 2 and "ANTHROPIC_API_KEY is not set" in summary["reason"]
+    assert _wrapper(fx, repo, ANTHROPIC_API_KEY="k")[0].returncode == 0
+    assert _calls(fake)[0]["env"]["ANTHROPIC_API_KEY"] == "k"
+    cfg["delivery"]["mode"] = "pr"
+    cfg["unattended"]["credential"] = "subscription"
+    write_json(cfg_path, cfg)
+    r, summary = _wrapper(fx, repo, "run", CI="true", ANTHROPIC_API_KEY="k")
+    assert r.returncode == 2 and "--plugin-dir" in summary["reason"]
+    r, summary = _wrapper(fx, repo, "run", "--plugin-dir", str(REPO), CI="true", ANTHROPIC_API_KEY="k")
+    assert r.returncode == 2 and "CLAUDE_CODE_OAUTH_TOKEN" in summary["reason"]
+    assert len(_calls(fake)) == 1
+
+
+def test_one_runner_at_a_time(fx):
+    import fcntl
+    repo, fake = _setup(fx)
+    with open(repo / ".git" / "factory-unattended.lock", "a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        r, summary = _wrapper(fx, repo)
+    assert r.returncode == 2 and "holds the lock" in summary["reason"] and not _calls(fake)
+
+
+def test_the_time_limit_ends_the_whole_process_group(fx):
+    repo, fake = _setup(fx, {"steps": ["sleep"]})
+    wrapper = load_module(FACTORY_TEMPLATES, "unattended.py")
+    fac = wrapper.ctl.Factory(repo / "factory")
+    _, _, _, timed_out = wrapper.run_claude(fac, ["sh", "-c", "claude & wait"], fx.env, 2)
+    assert timed_out
+    pid = int((fake / "pid").read_text())
+    for _ in range(50):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.1)
+    else:
+        raise AssertionError("the grandchild of the killed command is still running")
+    settings = {"max_minutes": 1, "max_usd": 1}
+    assert "after 1 minutes" in wrapper.judge(None, board(repo), 0, {}, True, settings)
+
+
+def test_a_fresh_runner_picks_up_an_interrupted_job(fx):
+    repo, fake = _setup(fx, {"steps": ["midjob"], "exit": 1,
+                             "result": {"subtype": "error_max_budget_usd", "is_error": True}}, pr=True)
+    origin = fx.root / "origin.git"
+    runner = {"CI": "true", "CLAUDE_CODE_OAUTH_TOKEN": "t"}
+    r, summary = _wrapper(fx, repo, "run", "--plugin-dir", str(REPO), **runner)
+    assert r.returncode == 1 and "not_saved" not in summary, r.stdout + r.stderr
+    half = job(repo)["workspace"]
+    assert fx.git(origin, "show", f"factory/{JOB}:textkit.py") == "half = 'built'"
+    assert f'"{JOB}"' in fx.git(origin, "show", "main:factory/board.json")
+
+    shutil.rmtree(half["path"])  # the runner and its disk are gone
+    clone = fx.root / "clone"
+    fx.git(fx.root, "clone", "-q", str(origin), str(clone))
+    shutil.rmtree(repo)
+    write_json(fake / "plan.json", {"steps": []})
+    _wrapper(fx, clone, "run", "--plugin-dir", str(REPO), **runner)
+    second = _calls(fake)[-1]["argv"]
+    assert second[1].startswith("/software-factory:factory run resume")
+    assert second[second.index("--plugin-dir") + 1] == str(REPO)
+    tree = job(clone)["workspace"]["path"]
+    assert tree != half["path"] and (clone.parent / ".software-factory-worktrees" / "clone" / JOB).is_dir()
+    assert fx.git(tree, "show", "HEAD:textkit.py") == "half = 'built'"
+    assert "NEXT: `worktree create`" in fx.ctl(clone, "recover", JOB, "--confirmed").stdout
+
+
+def test_a_local_run_never_commits_the_humans_edits(fx):
+    repo, _ = _setup(fx, {"steps": []}, pr=True)
+    (repo / "docs").mkdir()
+    (repo / "docs" / "draft.md").write_text("mine, unfinished\n")
+    head = fx.git(repo, "rev-parse", "HEAD")
+    _wrapper(fx, repo)
+    r, _ = _wrapper(fx, repo, "save")
+    assert r.returncode == 0 and fx.git(repo, "rev-parse", "HEAD") == head
+    assert fx.git(repo, "status", "--porcelain", "docs") == "?? docs/"
+
+
+def test_settings_are_validated_and_migrated(fx):
+    repo, _ = _setup(fx)
+    cfg_path = repo / "factory" / "config.json"
+    good = read_json(cfg_path)
+    for key, value in (("credential", "oauth"), ("max_usd", 0), ("max_usd", True), ("max_minutes", 1.5),
+                       ("notify_command", "")):
+        write_json(cfg_path, dict(good, unattended=dict(good["unattended"], **{key: value})))
+        assert f"unattended.{key}" in fx.ctl(repo, "check", check=False).stderr, (key, value)
+    write_json(cfg_path, dict(good, unattended=dict(good["unattended"], api_key="x")))
+    assert "secrets are not allowed" in fx.ctl(repo, "check", check=False).stderr
+    old = {k: v for k, v in good.items() if k != "unattended"}
+    write_json(cfg_path, old)
+    fx.ctl(repo, "migrate", "--apply")
+    assert read_json(cfg_path)["unattended"] == {"credential": "subscription", "max_usd": 20, "max_minutes": 240,
+                                                 "notify_command": None}

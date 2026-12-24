@@ -29,7 +29,7 @@ try:
 except ImportError:  # Windows: no lock; the factory runs one writer at a time there
     fcntl = None
 
-VERSION = "2.7.0"           # plugin version this copy shipped with
+VERSION = "2.8.0"           # plugin version this copy shipped with
 BOARD_VERSION = 2
 CONFIG_VERSION = 1
 
@@ -86,6 +86,7 @@ DEFAULT_CONFIG = {
     "verification": {"run_test": True, "run_lint": True, "run_build": True},
     "audit": {"events": True},
     "delivery": {"mode": "local", "ci_timeout_minutes": 30, "require_checks": True, "check_grace_seconds": 120},
+    "unattended": {"credential": "subscription", "max_usd": 20, "max_minutes": 240, "notify_command": None},
 }
 
 
@@ -393,7 +394,7 @@ def config_errors(cfg, root=None):
 
     def walk(obj, path):
         for k, v in obj.items():
-            if SECRET_KEY.search(k):
+            if SECRET_KEY.search(k) and path + k != "unattended.credential":  # names a kind, holds no secret
                 e.append(f"{path}{k}: secrets are not allowed in config.json")
             if isinstance(v, dict):
                 walk(v, f"{path}{k}.")
@@ -419,6 +420,13 @@ def config_errors(cfg, root=None):
         ("delivery.require_checks", lambda v: isinstance(v, bool), "must be true or false"),
         ("delivery.check_grace_seconds", lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 0,
          "must be a whole number of seconds"),
+        ("unattended.credential", lambda v: v in ("subscription", "api_key"), "must be \"subscription\" or \"api_key\""),
+        ("unattended.max_usd", lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0,
+         "must be a number above 0"),
+        ("unattended.max_minutes", lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 1,
+         "must be an integer of at least 1"),
+        ("unattended.notify_command", lambda v: v is None or (isinstance(v, str) and v.strip()),
+         "must be null or a command"),
     ]
     for path, ok, msg in checks:
         cur = cfg
@@ -1289,6 +1297,8 @@ def cmd_worktree(fac, args):
     default = board.get("default_branch")
     ws = job["workspace"]
     path = Path(ws["path"]) if ws.get("kind") == "worktree" and ws.get("path") else worktree_root(fac, cfg) / job["id"]
+    if args.action == "create" and not path.exists() and not _find_worktree(fac, path):
+        path = worktree_root(fac, cfg) / job["id"]  # the recorded folder was on another machine
     if path.resolve() == fac.root or fac.root in path.resolve().parents:
         raise Refused(f"{path} is inside the project; job worktrees live outside it (config workspace.root)")
     entry = _find_worktree(fac, path)
@@ -1324,7 +1334,9 @@ def cmd_worktree(fac, args):
         return 0
 
     # create (idempotent; also repairs a worktree whose directory is gone)
-    if job["stage"] != "build":
+    # A later stage only gets back a worktree it already had, on a machine that has lost it.
+    had_one = ws.get("base_commit") and job["stage"] not in ("done", "cancelled")
+    if job["stage"] != "build" and not had_one:
         raise Refused(f"{args.id} is in {job['stage']}; worktrees are created for a build (move it to build first)")
     primary = fac.git("symbolic-ref", "--short", "-q", "HEAD", check=False).stdout.strip()
     if primary != default:
@@ -1349,8 +1361,11 @@ def cmd_worktree(fac, args):
         if holder:
             raise Refused(f"{job['branch']} is already checked out at {holder['worktree']}; free it first")
         path.parent.mkdir(parents=True, exist_ok=True)
+        pushed = f"origin/{job['branch']}"
         if fac.rev(job["branch"]):
             fac.git("worktree", "add", str(path), job["branch"])
+        elif ws.get("base_commit") and fac.rev(pushed):  # an earlier runner pushed this job's work
+            fac.git("worktree", "add", "--no-track", "-b", job["branch"], str(path), pushed)
         elif config_value(cfg, "delivery.mode") == "pr":
             sync_default(fac, default)  # main() has already fetched, outside the lock
             fac.git("worktree", "add", "--no-track", "-b", job["branch"], str(path), f"origin/{default}")
@@ -1446,6 +1461,8 @@ def cmd_recover(fac, args):
     else:  # decision
         nxt = ("record decision.md's first line and continue Loop step 6" if (folder / "decision.md").exists()
                else "check fresh evidence, then snapshot and spawn the approver (Loop step 6)")
+    if stage in ("verify", "review", "triage", "decision") and wt and state == "missing":
+        nxt = f"`worktree create` (brings the worktree back), then {nxt}"
     fac.append_event({"kind": "recover", "job": jid, "stage": stage, "reason": clean(nxt, 200),
                       "confirmed": bool(args.confirmed)}, cfg)
     print(f"NEXT: {nxt}")
@@ -2107,6 +2124,41 @@ def write_ci_report(fac, job, failed):
 STATE_BRANCH = "factory/state-"
 
 
+def cmd_restore(fac, args):
+    """On a machine that did not do the earlier work: bring back in-flight job branches from origin, and their worktrees."""
+    board = fac.load_board()
+    for job in board["jobs"]:
+        jid, branch = job["id"], job["branch"]
+        if job["stage"] in ("done", "cancelled") or not job["workspace"].get("base_commit"):
+            continue
+        fetched = fac.git("fetch", "--quiet", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}", check=False)
+        local, pushed = fac.rev(branch), fac.rev(f"origin/{branch}") if fetched.returncode == 0 else None
+        if not local and not pushed:
+            print(f"{jid}: {branch} is neither here nor on origin; `rework` rebuilds it")
+            continue
+        if local and pushed and local != pushed:
+            ahead = fac.git("merge-base", "--is-ancestor", local, pushed, check=False).returncode == 0
+            behind = fac.git("merge-base", "--is-ancestor", pushed, local, check=False).returncode == 0
+            held = next((w for w in registered_worktrees(fac) if w.get("branch") == f"refs/heads/{branch}"
+                         and not w.get("prunable")), None)
+            if ahead and not held:
+                fac.git("branch", "--force", branch, pushed)
+            elif ahead:
+                fac.git("merge", "--ff-only", "--quiet", pushed, cwd=held["worktree"], check=False)
+            elif not behind:
+                print(f"{jid}: {branch} differs from origin/{branch}; left as it is")
+        wt = job_worktree(job)
+        entry = _find_worktree(fac, wt) if wt else None
+        if entry and not entry.get("prunable"):
+            continue  # it is here: nothing to write
+        try:
+            with fac.locked():
+                cmd_worktree(fac, argparse.Namespace(action="create", id=jid))
+        except Refused as e:
+            print(f"{jid}: {e}")
+    return 0
+
+
 def deliver_state(fac, cfg):
     """Publish the state commits on the default branch as one pull request holding only factory/, docs/ and CLAUDE.md.
 
@@ -2459,7 +2511,7 @@ def cmd_doctor(fac, args):
         add("WARN", f"board stamped by plugin {board['plugin_version']}, this tool is {VERSION}",
             "run /software-factory:init with the current plugin")
     for name in ("backlog.md", "learnings.md", "dashboard.html", "server.py", "userguide.html", "config.json",
-                 "events.jsonl"):
+                 "events.jsonl", "unattended.py"):
         if not (fac.dir / name).exists():
             add("WARN", f"factory/{name} missing", "run /software-factory:init")
     _, problem = fac.events()
@@ -2638,6 +2690,7 @@ def main(argv=None):
     p.add_argument("id", nargs="?")
     p.add_argument("--state", action="store_true", help="publish the factory's state commits instead of a job")
     p.add_argument("--wait", type=int, default=0, help="keep checking for up to this many seconds (max 540)")
+    sub.add_parser("restore", help="bring back in-flight job branches and worktrees this machine does not have")
     p = sub.add_parser("fresh", help="exit 0 if the job's verification still holds")
     p.add_argument("id")
     p = sub.add_parser("ready", help="backlog items and why each is or is not ready (read-only)")
