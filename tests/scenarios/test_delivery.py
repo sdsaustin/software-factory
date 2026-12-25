@@ -286,3 +286,124 @@ def test_gh_is_pinned_to_the_origin_repository(fx):
     out = fx.run([sys.executable, "-c", script, str(repo / "factory" / "factoryctl.py"),
                   "git@github.com:o/r.git", "https://github.com/o/r", "ssh://git@ghe.example:22/o/r.git", "/tmp/o/r.git"]).stdout
     assert out.strip() == "['o/r', 'o/r', 'ghe.example/o/r', None]", out
+
+
+def _person(fx, origin, name):
+    """Someone else's clone of the repository."""
+    clone = fx.root / name
+    fx.git(fx.root, "clone", "-q", str(origin), str(clone))
+    return clone
+
+
+def _state_pr_open(fx, repo, fake):
+    """A delivered job whose record sits in an open state pull request."""
+    _approved(fx, repo)
+    _deliver(fx, repo)
+    _deliver(fx, repo)
+    fx.ctl(repo, "transition", JOB, "done", "--reason", "merged")
+    fx.git(repo, "add", "factory")
+    fx.git(repo, "commit", "-qm", "factory: record job")
+    write_json(fake / "plan.json", {"checks": "pending"})
+    assert _deliver_state(fx, repo) == "NEXT: wait"
+
+
+def _squash_state_pr(fx, origin, fake):
+    clone = _person(fx, origin, "squasher")
+    branch = next(b.strip() for b in fx.git(clone, "branch", "-r").splitlines() if "factory/state-" in b)
+    fx.git(clone, "merge", "-q", "--squash", branch)
+    fx.git(clone, "commit", "-qm", "squashed by a person")
+    fx.git(clone, "push", "-q", "origin", "main")
+    data = read_json(fake / "state.json")
+    data["prs"][-1]["state"] = "MERGED"
+    write_json(fake / "state.json", data)
+    write_json(fake / "plan.json", {})
+    return clone
+
+
+def test_a_squashed_state_pull_request_does_not_block_delivery(fx):
+    repo, origin, fake = _setup(fx)
+    inbox = repo / "factory" / "inbox.md"
+    inbox.write_text("# Inbox\nan entry that is answered later\n")
+    retired = repo / "factory" / "retired.md"
+    retired.write_text("moved aside later\n")
+    _state_pr_open(fx, repo, fake)
+    fx.ctl(repo, "event", JOB, "--kind", "agent-failure", "--reason", "written while the pull request waited")
+    inbox.write_text("# Inbox\n")
+    retired.unlink()
+    fx.git(repo, "add", "-A", "factory")
+    fx.git(repo, "commit", "-qm", "factory: more")
+    _squash_state_pr(fx, origin, fake)
+    kept = (repo / "factory" / "events.jsonl").read_text()
+    assert _deliver_state(fx, repo) == "NEXT: wait"
+    assert not retired.exists(), "a removed file came back"
+    assert (repo / "factory" / "events.jsonl").read_text() == kept
+    assert inbox.read_text() == "# Inbox\n", "a removed line came back"
+    assert not fx.git(repo, "status", "--porcelain")
+    assert _deliver_state(fx, repo) == "NEXT: done"
+    assert fx.git(origin, "show", "main:factory/inbox.md") == "# Inbox"
+    assert "factory/retired.md" not in fx.git(origin, "ls-tree", "-r", "--name-only", "main")
+
+
+def test_a_squashed_state_pull_request_never_costs_uncommitted_records(fx):
+    """Job delivery syncs in the middle of a run, with the board and the log not yet committed."""
+    repo, origin, fake = _setup(fx)
+    _state_pr_open(fx, repo, fake)
+    _squash_state_pr(fx, origin, fake)
+    fx.ctl(repo, "event", JOB, "--kind", "agent-failure", "--reason", "not committed yet")
+    log = repo / "factory" / "events.jsonl"
+    kept = log.read_text()
+    r = fx.ctl(repo, "deliver", "--state", check=False)
+    print("  uncommitted, after a squash:", (r.stdout + r.stderr).strip().splitlines()[-1][:160])
+    assert log.read_text() == kept and not (repo / ".git" / "MERGE_HEAD").exists()
+
+
+def test_records_that_really_differ_on_origin_still_refuse(fx):
+    repo, origin, fake = _setup(fx)
+    _state_pr_open(fx, repo, fake)
+    fx.ctl(repo, "event", JOB, "--kind", "agent-failure", "--reason", "here")
+    fx.git(repo, "add", "factory")
+    fx.git(repo, "commit", "-qm", "factory: here")
+    clone = _squash_state_pr(fx, origin, fake)
+    with open(clone / "factory" / "events.jsonl", "a") as log:
+        log.write('{"kind": "from another machine"}\n')
+    fx.git(clone, "commit", "-qam", "factory: elsewhere")
+    fx.git(clone, "push", "-q", "origin", "main")
+    before = fx.git(repo, "rev-parse", "main")
+    assert "cannot merge" in refused(fx, repo, "deliver", "--state")
+    assert fx.git(repo, "rev-parse", "main") == before and not fx.git(repo, "status", "--porcelain")
+
+
+def _parked_for_review(fx, repo, fake):
+    _approved(fx, repo)
+    _deliver(fx, repo)
+    out = _deliver(fx, repo)
+    assert "refused to merge" in out
+    fx.ctl(repo, "transition", JOB, "needs-human", "--reason", out.split("park ", 1)[1])
+    fx.git(repo, "add", "factory")
+    fx.git(repo, "commit", "-qm", "factory: parked")
+
+
+def test_a_job_waiting_for_review_is_verified_again_and_delivered(fx):
+    """The tool steps deliver.md gives a run for a parked job once other work has landed."""
+    repo, origin, fake = _setup(fx, {"merge": "refuse"})
+    _parked_for_review(fx, repo, fake)
+    clone = _person(fx, origin, "other")
+    (clone / "other.py").write_text("x = 1\n")
+    fx.git(clone, "add", "other.py")
+    fx.git(clone, "commit", "-qm", "another pull request lands")
+    fx.git(clone, "push", "-q", "origin", "main")
+    write_json(fake / "plan.json", {})  # the review was given
+    assert _deliver(fx, repo) == "NEXT: reverify"
+    fx.ctl(repo, "transition", JOB, "verify", "--reason", "main moved while waiting")
+    assert fx.ctl(repo, "verify", JOB, "--test", TEST_COMMAND).stdout.startswith("VERIFY: PASS")
+    fx.ctl(repo, "transition", JOB, "decision", "--reason", "VERIFY: PASS")
+    assert _deliver(fx, repo) == "NEXT: done"
+    fx.ctl(repo, "transition", JOB, "done", "--reason", "merged")
+
+
+def test_a_parked_job_with_new_commits_is_never_offered_for_reverification(fx):
+    repo, origin, fake = _setup(fx, {"merge": "refuse"})
+    _parked_for_review(fx, repo, fake)
+    build_commit(fx, repo, {"unreviewed.py": "y = 2\n"})
+    write_json(fake / "plan.json", {})
+    assert _deliver(fx, repo).startswith("NEXT: park NEEDS PR: factory/")

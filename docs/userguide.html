@@ -399,6 +399,7 @@ claude
   <li>Factory records reach the default branch in their own pull request.</li>
   <li>Push your default branch first: the factory refuses to work on top of unpushed code, and job branches start from <code>origin</code>.</li>
   <li>Your repository must allow merge commits.</li>
+  <li>A job waiting for a required review is delivered by the next run once the review is given. If other work landed meanwhile, its tests run again first.</li>
 </ul>
 <pre><code>"delivery": {"mode": "pr", "ci_timeout_minutes": 30, "require_checks": true, "check_grace_seconds": 120}</code></pre>
 

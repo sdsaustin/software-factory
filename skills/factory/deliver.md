@@ -22,7 +22,11 @@ If it prints `REFUSED:` or `CANNOT RUN:` instead of a `NEXT:` line, fix what it 
 
 ## Jobs already parked `NEEDS PR`
 
-At the start of a run, call `deliver <id>` once for each. On `NEXT: done`, finish it as above and remove its inbox entry; on anything else leave it parked.
+At the start of a run, call `deliver <id>` once for each. On `NEXT: done`, finish it as above and remove its inbox entry.
+
+On `NEXT: reverify`, other work landed while it waited (for a required review, say) and its own commits are still the approved ones: set `run.current` to its backlog item, `factoryctl transition <id> verify --reason "default branch moved while it waited"`, and verify as in Loop step 6. A PASS: `factoryctl transition <id> decision --reason "verified again"`, then deliver it as in **A job** above, acting on each line; if it parks again, keep one inbox entry for it and update that. A FAIL: move it to `needs-human` with `VERIFY FAIL: <the failing command>` and update the entry. When it ends `done`, remove its inbox entry. Then clear `run.current`. This also holds in a parallel run, one job at a time before the first wave: `refresh` (`parallel.md`) is for jobs of a wave and refuses a parked one.
+
+On anything else leave it parked.
 
 ## Publishing factory state
 

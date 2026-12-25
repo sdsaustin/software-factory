@@ -30,7 +30,7 @@ try:
 except ImportError:  # Windows: no lock; the factory runs one writer at a time there
     fcntl = None
 
-VERSION = "3.0.2"           # plugin version this copy shipped with
+VERSION = "3.0.3"           # plugin version this copy shipped with
 BOARD_VERSION = 2
 CONFIG_VERSION = 1
 
@@ -2352,10 +2352,42 @@ def sync_default(fac, default):
     if own:
         raise Refused(f"{default} has commits that are not on origin ({', '.join(own[:5])}); push them first")
     if fac.git("merge-base", "--is-ancestor", remote, default, check=False).returncode != 0:
+        if state_already_here(fac, default, remote):
+            return merge_keeping_our_state(fac, default, remote)
         r = fac.git("merge", "--no-edit", "--quiet", remote, check=False)
         if r.returncode != 0:
             fac.git("merge", "--abort", check=False)
             raise Refused(f"cannot merge {remote} into {default}: {clean(r.stderr or r.stdout)}")
+
+
+def state_already_here(fac, default, remote):
+    """True when origin's factory state is exactly what one of our own commits held, as after a
+    squash or rebase merge (of the state pull request, or of a job's that carried unpushed state commits):
+    origin then has no state we lack, and ours is the same or newer."""
+    base = fac.git("merge-base", default, remote, check=False).stdout.strip()
+    if not base or fac.git("diff", "--quiet", base, remote, "--", *STATE_PATHS, check=False).returncode == 0:
+        return False  # origin changed no factory state: an ordinary merge
+    ours = fac.git("rev-list", f"{remote}..{default}").stdout.split()
+    return any(fac.git("diff", "--quiet", commit, remote, "--", *STATE_PATHS, check=False).returncode == 0
+               for commit in ours)
+
+
+def merge_keeping_our_state(fac, default, remote):
+    """Merge origin's code and keep our factory state as it stands, so a line we removed since does not come back."""
+    r = fac.git("merge", "--no-ff", "--no-commit", "-X", "ours", remote, check=False)
+    started = fac.git("rev-parse", "--verify", "--quiet", "MERGE_HEAD", check=False).returncode == 0
+    if started:
+        # --cached: only what the merge staged. Uncommitted state in the checkout is not ours to touch.
+        changed = fac.git("diff", "--cached", "--name-only", "--no-renames", "HEAD", "--", *STATE_PATHS).stdout.split("\n")
+        for path in filter(None, changed):
+            if fac.git("cat-file", "-e", f"HEAD:{path}", check=False).returncode == 0:
+                fac.git("checkout", "--quiet", "HEAD", "--", path)
+            else:
+                fac.git("rm", "--quiet", "--force", "--", path)
+        r = fac.git("commit", "--no-edit", "--quiet", check=False)
+    if not started or r.returncode != 0:
+        fac.git("merge", "--abort", check=False)
+        raise Refused(f"cannot merge {remote} into {default}: {clean(r.stderr or r.stdout)}")
 
 
 def pr_body(fac, job, head):
@@ -2560,6 +2592,9 @@ def _deliver_step(fac, cfg, job_id):
                       f"is delivered")
     default = board.get("default_branch")
     head = job["evidence"].get("verified_commit")
+    if head and job["stage"] == "needs-human" and fac.rev(job["branch"]) not in (head, None):
+        # A run re-verifies a parked job by itself: never offer that for commits no reviewer has seen.
+        return f"park NEEDS PR: {job['branch']} has commits the factory did not review; `rework` or `approve` it"
     if not default or not head or fac.rev(job["branch"]) != head:
         return "reverify"
     fetch_default(fac, default)
