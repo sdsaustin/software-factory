@@ -352,3 +352,14 @@ def test_an_unchanged_release_is_not_opened_as_a_pull_request(fx):
     _save(fx, repo, "factory: aborted")
     assert "choose the next version" in refused(fx, repo, *PREPARE)
     _nothing_left(fx, repo)
+
+
+def test_the_deploy_template_rolls_back_a_hung_or_cancelled_deploy(fx):
+    """Seen on GitHub: at the job's time limit a `failure()` step is skipped and a `cancelled()` one runs."""
+    text = (REPO / "templates" / "github" / "factory-deploy-staging.yml").read_text()
+    staging = text.split("\n  # production:")[0]
+    steps = {s.split("\n")[0]: s for s in staging.split("\n      - name: ")[1:]}
+    assert "if: ${{ (failure() || cancelled()) && steps.deploy.outcome != 'skipped' }}" in steps["Roll back"]
+    limit = lambda block, indent: int(re.search(rf"^{indent}timeout-minutes: (\d+)", block, re.M).group(1))
+    spent = limit(steps["Deploy"], " " * 8) + limit(steps["Smoke test"], " " * 8)
+    assert limit(staging, " " * 4) - spent >= 5, "no time left to roll back inside the job's limit"

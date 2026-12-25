@@ -425,7 +425,7 @@ claude
 
 <h3 id="releases">Releases</h3>
 <p>With <code>"release": {"enabled": true}</code>, <code>/factory release 1.4.0</code> writes a <code>CHANGELOG.md</code> entry for the jobs finished since the last release, runs your tests on that exact commit, merges it (locally, or by pull request) and, only after your yes, creates the tag <code>v1.4.0</code>. <code>version_command</code> can update version numbers in your files; it gets the version in <code>FACTORY_VERSION</code>. In pull request delivery the tag is pushed; in local delivery push it yourself.</p>
-<p><b>The factory never deploys.</b> A template, <code>factory-deploy-staging.yml</code>, deploys a tag to staging with your own commands, smoke tests it and rolls back on failure. Keep production behind a manual approval.</p>
+<p><b>The factory never deploys.</b> A template, <code>factory-deploy-staging.yml</code>, deploys a tag to staging with your own commands, smoke tests it and rolls back if a step fails, runs past its time limit (15 minutes for the deploy and 5 for the smoke test, which you can change) or the run is cancelled. Keep production behind a manual approval.</p>
 
 <h3 id="parallel">Parallel jobs</h3>
 <p>Set <code>run.parallel_jobs</code> to 2, 3 or 4 and <code>/factory run</code> builds that many ready items side by side (a "wave"), then records and merges them one at a time. With a domain model only items in different contexts run together. It uses tokens that many times faster, and needs Linux or macOS.</p>

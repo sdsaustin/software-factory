@@ -2,6 +2,12 @@
 #
 # There is no Claude step here, and no factory token: the factory only makes the tag.
 # Fill in the three __...__ commands with your own. Until you do, the job fails without deploying.
+#
+# Each step has its own time limit: a step that runs out of its own time fails, and the rollback runs. Keep
+# the two limits well under the job's, which leaves the rollback its time. A job that reaches its own limit is
+# cancelled, not failed, so the rollback also runs on cancelled() (and when a person cancels a deploy).
+# After a cancel or the job's limit, GitHub may cut a long rollback off (only a 20-second one was tried);
+# after a step's own limit the rollback has the rest of the job's time.
 # Put the deploy credentials in the "staging" environment's secrets yourself and pass them as env to the steps.
 name: factory-deploy-staging
 on:
@@ -26,13 +32,15 @@ jobs:
           persist-credentials: false
       - name: Deploy
         id: deploy
+        timeout-minutes: 15
         run: |
           __DEPLOY_COMMAND__
       - name: Smoke test
+        timeout-minutes: 5
         run: |
           __SMOKE_COMMAND__
       - name: Roll back
-        if: failure() && steps.deploy.outcome != 'skipped'
+        if: ${{ (failure() || cancelled()) && steps.deploy.outcome != 'skipped' }}
         run: |
           __ROLLBACK_COMMAND__
 
