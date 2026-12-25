@@ -30,7 +30,7 @@ try:
 except ImportError:  # Windows: no lock; the factory runs one writer at a time there
     fcntl = None
 
-VERSION = "3.0.0"           # plugin version this copy shipped with
+VERSION = "3.0.1"           # plugin version this copy shipped with
 BOARD_VERSION = 2
 CONFIG_VERSION = 1
 
@@ -3113,6 +3113,18 @@ def insert_changelog(text, section):
     return text[:at.start()] + section + "\n" + text[at.start():]
 
 
+def drop_stale_entries(text, job_ids, tagged):
+    """Take out the generated entries of releases that were aborted after they had merged: no tag, and
+    every line one of the jobs now being released. Anything a person wrote stays."""
+    def stale(match):
+        lines = [ln for ln in match.group(0).split("\n")[1:] if ln.strip()]
+        ids = [re.match(r"- .*\(([^()\s]+)\)$", ln) for ln in lines]
+        ours = lines and all(i and i.group(1) in job_ids for i in ids)
+        return "" if ours and not tagged(match.group(1)) else match.group(0)
+    kept = re.sub(r"^## (\S+) - \d{4}-\d\d-\d\d\n(?:(?!## ).*(?:\n|\Z))*", stale, text, flags=re.M)
+    return kept if kept == text else kept.rstrip("\n") + "\n"
+
+
 def tag_exists(fac, tag, remote):
     if fac.git("rev-parse", "--verify", "--quiet", f"refs/tags/{tag}", check=False).returncode == 0:
         return True
@@ -3144,13 +3156,14 @@ def release_checkout(fac, board):
     return default
 
 
-def build_release_commit(fac, work, branch, base, version, board, command, timeout):
+def build_release_commit(fac, work, branch, base, version, board, command, timeout, job_ids, tagged, pr_mode):
     """A commit on `branch` holding the changelog entry and whatever version_command changed."""
     tree = work / "wt"
     fac.git("worktree", "add", "--quiet", "-b", branch, str(tree), base)
     try:
         log = tree / CHANGELOG
         text = log.read_text(encoding="utf-8") if log.exists() else ""
+        text = drop_stale_entries(text, job_ids, tagged)
         if re.search(rf"^## {re.escape(version)}( |$)", text, re.M):
             raise Refused(f"{CHANGELOG} already has an entry for {version}")
         write_atomic(log, insert_changelog(text, changelog_section(board, version)))
@@ -3170,7 +3183,12 @@ def build_release_commit(fac, work, branch, base, version, board, command, timeo
         fac.git("add", "-A", cwd=tree)
         if fac.git("diff", "--cached", "--name-only", "--", "factory", cwd=tree).stdout.strip():
             raise Refused("version_command changed factory/: it may not")
-        fac.git("commit", "--quiet", "-m", f"Release {version}", cwd=tree)
+        # Preparing an aborted version again can leave the files exactly as they already are. A local merge
+        # takes such a commit; a pull request with no changes is not something to count on.
+        if pr_mode and not fac.git("diff", "--cached", "--name-only", cwd=tree).stdout.strip():
+            raise Refused(f"{version} is already merged exactly as it would be prepared (it was aborted): "
+                          f"choose the next version")
+        fac.git("commit", "--quiet", "--allow-empty", "-m", f"Release {version}", cwd=tree)
         return fac.git("rev-parse", "HEAD", cwd=tree).stdout.strip()
     finally:
         fac.git("worktree", "remove", "--force", str(tree), check=False)
@@ -3218,7 +3236,8 @@ def release_prepare(fac, cfg, args):
     kept = False
     try:
         commit = build_release_commit(fac, work, branch, base, version, board,
-                                      config_value(cfg, "release.version_command"), args.timeout)
+                                      config_value(cfg, "release.version_command"), args.timeout,
+                                      {j["id"] for j in unreleased}, lambda v: tag_exists(fac, f"v{v}", pr_mode), pr_mode)
         export = work / "export"
         export.mkdir()
         archive = subprocess.Popen(["git", "archive", "--format=tar", commit], cwd=fac.root, stdout=subprocess.PIPE)
@@ -3409,7 +3428,7 @@ def release_abort(fac, cfg):
         fac.git("branch", "--quiet", "-D", branch, check=False)
         (fac.dir / "release.json").unlink()
         fac.append_event({"kind": "release", "action": "aborted", "version": version}, cfg)
-    print(f"aborted release {version}" + (f" (its {CHANGELOG} entry stays on {default}: remove it if you want)"
+    print(f"aborted release {version}" + (f" (its {CHANGELOG} entry stays on {default} until the next release replaces it)"
                                           if landed else ""))
     return 0
 

@@ -339,7 +339,7 @@ factory/
 <h3>Acting from the dashboard</h3>
 <p>Parked jobs appear under <b>Needs you</b> with their question and options; the recommended option is highlighted. Pick options (or <b>Use recommendations</b>), add a note if you want, and submit. Approve asks to confirm. The click is <b>queued</b> only. Then run:</p>
 <pre><code>&gt; /software-factory:factory apply</code></pre>
-<p>Apply re-validates each action against the current board, re-checks the test evidence before any merge (re-running the tests if the code has moved), and carries out <b>approve</b>, <b>rework</b>, <b>sign off</b>, <b>add to backlog</b> (an intake item) or <b>resume</b>. Results appear under <b>Recent actions</b>. Without the token (or with <code>http.server</code>) the buttons copy the equivalent command instead. The server listens on 127.0.0.1 only and can queue just those four actions, each only for a job that is waiting on it.</p>
+<p>Apply re-validates each action against the current board, re-checks the test evidence before any merge (re-running the tests if the code has moved), and carries out <b>approve</b>, <b>rework</b>, <b>sign off</b>, <b>add to backlog</b> (an intake item) or <b>resume</b>. Results appear under <b>Recent actions</b>. Without the token (or with <code>http.server</code>) the buttons copy the equivalent command instead. The server listens on 127.0.0.1 only and can queue just those five actions, each only while something is waiting on it: a parked job (approve, rework), an open sign-off question, an intake item not yet added to the backlog, or a stopped run (resume).</p>
 
 <h2 id="human">Your role</h2>
 <ul>

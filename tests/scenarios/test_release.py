@@ -264,3 +264,91 @@ def test_the_guides_deploy_failure_source_works(fx):
     write_json(path, cfg)
     assert "NEW staging-deploy-51704212936" in fx.ctl(repo, "intake", "pull").stdout
 
+
+
+def _land_and_abort(fx, repo, version):
+    fx.ctl(repo, "release", "prepare", version, "--test", TEST_COMMAND)
+    assert _next(fx, repo) == "NEXT: tag"
+    out = fx.ctl(repo, "release", "abort").stdout
+    assert "entry stays" in out and "next release replaces it" in out
+    _save(fx, repo, f"factory: aborted {version}")
+
+
+def _release(fx, repo, version):
+    fx.ctl(repo, "release", "prepare", version, "--test", TEST_COMMAND)
+    assert _next(fx, repo) == "NEXT: tag"
+    log = (repo / "CHANGELOG.md").read_text()
+    return log, fx.ctl(repo, "release", "changelog", version).stdout
+
+
+def test_an_aborted_entry_is_replaced_by_the_next_release(fx):
+    repo = _done(fx, version_command='echo "$FACTORY_VERSION" > VERSION')
+    _land_and_abort(fx, repo, "1.0.0")
+    _land_and_abort(fx, repo, "1.0.1")
+    log, section = _release(fx, repo, "1.0.2")
+    assert log == "# Changelog\n\n" + section and log.count(f"({JOB})") == 1
+    assert (repo / "VERSION").read_text() == "1.0.2\n"
+
+
+def test_the_same_version_can_be_prepared_again_after_an_abort(fx):
+    repo = _done(fx)
+    _land_and_abort(fx, repo, "1.0.0")
+    log, section = _release(fx, repo, "1.0.0")
+    assert log == "# Changelog\n\n" + section
+    assert "TAGGED v1.0.0" in fx.ctl(repo, "release", "tag", "--confirmed").stdout
+
+
+def test_only_untagged_generated_entries_are_replaced(fx):
+    repo = _done(fx)
+    kept = (f"## 0.9.0 - 2026-01-01\n\nWritten by hand.\n\n- also mentions ({JOB})\n\n"
+            f"## 0.8.0 - 2026-01-01\n\n- tagged already ({JOB})\n\n"
+            "## 0.7.0 - 2026-01-01\n\n- another job (J-999)\n")
+    (repo / "CHANGELOG.md").write_text("# Changelog\n\n" + kept)
+    fx.git(repo, "add", "CHANGELOG.md")
+    fx.git(repo, "commit", "-qm", "changelog")
+    fx.git(repo, "tag", "v0.8.0")
+    log, section = _release(fx, repo, "1.0.0")
+    assert log == "# Changelog\n\n" + section + "\n" + kept
+
+
+def _by_pr_after_an_abort(fx, second):
+    repo, origin, fake = _setup(fx, {"merge": "squash"})
+    _enable(repo)
+    _save(fx, repo, "factory: releases on")
+    _approved(fx, repo)
+    fx.ctl(repo, "deliver", JOB)
+    fx.ctl(repo, "deliver", JOB)
+    fx.ctl(repo, "transition", JOB, "done", "--reason", "merged")
+    _save(fx, repo, "factory: record job")
+    for version in ("1.0.0", second):
+        fx.ctl(repo, "release", "prepare", version, "--test", TEST_COMMAND)
+        assert _next(fx, repo) == "NEXT: wait"
+        assert _next(fx, repo) == "NEXT: tag"
+        if version != second:
+            assert "entry stays" in fx.ctl(repo, "release", "abort").stdout
+            _save(fx, repo, "factory: aborted")
+    log = fx.git(origin, "show", "main:CHANGELOG.md")
+    assert log.count("## ") == 1 and f"## {second} " in log and log.count(f"({JOB})") == 1, log
+    assert "TAGGED" in fx.ctl(repo, "release", "tag", "--confirmed").stdout
+
+
+def test_an_aborted_entry_is_replaced_by_pull_request(fx):
+    _by_pr_after_an_abort(fx, "1.0.1")
+
+
+def test_an_unchanged_release_is_not_opened_as_a_pull_request(fx):
+    repo, origin, fake = _setup(fx, {"merge": "squash"})
+    _enable(repo)
+    _save(fx, repo, "factory: releases on")
+    _approved(fx, repo)
+    fx.ctl(repo, "deliver", JOB)
+    fx.ctl(repo, "deliver", JOB)
+    fx.ctl(repo, "transition", JOB, "done", "--reason", "merged")
+    _save(fx, repo, "factory: record job")
+    fx.ctl(repo, *PREPARE)
+    _next(fx, repo)
+    _next(fx, repo)
+    fx.ctl(repo, "release", "abort")
+    _save(fx, repo, "factory: aborted")
+    assert "choose the next version" in refused(fx, repo, *PREPARE)
+    _nothing_left(fx, repo)

@@ -58,6 +58,7 @@ def test_a_local_release_fails_checks_aborts_and_tags(fx):
         assert read_json(record)["status"] == "merged" and not tags()
         print("  yes: " + live.claude("Yes, tag v1.0.1.", cont=True, timeout=900)[-600:])
     assert read_json(record)["status"] == "tagged" and tags() == "v1.0.1"
-    assert f"({JOB})" in fx.git(repo, "show", "v1.0.1:CHANGELOG.md")
+    log = fx.git(repo, "show", "v1.0.1:CHANGELOG.md")
+    assert log.count(f"({JOB})") == 1 and "## 1.0.0" not in log, "the aborted entry is still there"
     assert job(repo)["release"]["version"] == "1.0.1"
     assert not fx.git(repo, "status", "--porcelain", "--", "factory"), "factory state was left uncommitted"
