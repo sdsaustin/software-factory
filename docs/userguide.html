@@ -47,6 +47,9 @@ ol.story>li{margin:10px 0}
 <aside>
   <b>User Guide</b>
   <a href="#what">1 What this is</a>
+  <a href="#sdlc">The lifecycle at a glance</a>
+  <a class="sub" href="#sdlc-job">The life of one job</a>
+  <a class="sub" href="#sdlc-drive">What runs by itself</a>
   <a href="#install">2 Install and init</a>
   <a class="sub" href="#update">Updating the plugin</a>
   <a href="#skills">3 The four skills</a>
@@ -79,7 +82,7 @@ ol.story>li{margin:10px 0}
 <main>
 <header>
   <h1>Software Factory User Guide</h1>
-  <p class="lead">How to use the <code>software-factory</code> plugin: turn a vague idea into a shipped product, or add features to code you already have. Every step is a file you can open. Maintainers who want internals should read <a href="factoryarchitecture.html">Factory Architecture</a>.</p>
+  <p class="lead">How to use the <code>software-factory</code> plugin: turn a vague idea into a shipped product, or add features to code you already have. Every step is a file you can open. New here? Start with <a href="#sdlc">the lifecycle at a glance</a>. Maintainers who want internals should read <a href="factoryarchitecture.html">Factory Architecture</a>.</p>
 </header>
 
 <h2 id="what">1. What you are using</h2>
@@ -89,6 +92,54 @@ ol.story>li{margin:10px 0}
   <div class="card"><h3>The factory keeps the paperwork</h3><p>Specs, tests, reviews, triage and the merge. Each agent reads files and writes one file, so a long session can be resumed from disk.</p></div>
 </div>
 <p>Work is sized to the job. A one-line bugfix uses the <b>quick</b> track (security and code review). A feature that touches auth, data or a user flow uses the <b>full</b> track (security, UX, UI and code). In a project with a domain model (see <a href="#domain">Bounded contexts</a>), an <b>architecture</b> reviewer also runs on every full job, and on a quick job when the change touches a published interface or a shared path. The spec can adjust either: a quick job with a visible surface can add the UX or UI reviewer (<code>Extra reviewers:</code>), and a full job with no screen can drop UI or UX (<code>Skip reviewers:</code>). Security and code review always run. A whole product starts with a plan, then a queue of small jobs.</p>
+
+<h2 id="sdlc">The lifecycle at a glance</h2>
+<p>This follows one idea from your head to a running release, and says at each stage what the factory does and what you decide. Before stage 1, <a href="#install">install the plugin and run <code>init</code></a> once in your project.</p>
+<div class="flow">
+  <span class="step"><b>1</b> Define</span><span class="arrow">→</span>
+  <span class="step"><b>2</b> Design</span><span class="arrow">→</span>
+  <span class="step"><b>3</b> Queue</span><span class="arrow">→</span>
+  <span class="step"><b>4</b> Build and check</span><span class="arrow">→</span>
+  <span class="step"><b>5</b> Merge</span><span class="arrow">→</span>
+  <span class="step"><b>6</b> Release</span><span class="arrow">→</span>
+  <span class="step"><b>7</b> Deploy</span><span class="arrow">→</span>
+  <span class="step"><b>8</b> Learn</span>
+</div>
+<p>Stages 4 and 5 repeat for every backlog item. Stage 8 feeds stage 3, so the queue refills.</p>
+<table>
+  <tr><th>Stage</th><th>What happens</th><th>You run</th><th>You decide</th><th>You get</th></tr>
+  <tr><td><b><a href="#vague">1 Define</a></b><br>requirements</td><td>Brainstorm widens a vague idea; grill settles the decisions under it.</td><td><code>factory plan &lt;idea&gt;</code></td><td>Who it is for and what is in scope.</td><td><code>docs/intent.md</code>, <code>vision.md</code>, <code>product-brief.md</code></td></tr>
+  <tr><td><b><a href="#existing">2 Design</a></b><br>architecture</td><td>The planner proposes the domain model, the architecture with its risks, and the epics. On existing code, <code>factory document</code> records what is there instead.</td><td>the same <code>plan</code></td><td>Approve each pass, or send notes back.</td><td><code>docs/architecture.md</code>, <code>decisions.md</code>, <code>epics.md</code></td></tr>
+  <tr><td><b><a href="#intake">3 Queue</a></b><br>backlog</td><td>The last <code>plan</code> pass writes the work in dependency order, and you can add lines yourself. It can also arrive from GitHub issues, your own commands, or follow-ups reviewers raised (<a href="#intake">intake</a>, off by default).</td><td>the same <code>plan</code>; <code>factory intake</code> for outside work</td><td>Which outside items to accept, unless you let a source add them itself.</td><td><code>factory/backlog.md</code></td></tr>
+  <tr><td><b><a href="#loop">4 Build and check</a></b><br>develop, test, review</td><td>One job per item: spec, code on its own branch, tests, independent review, approval. <a href="#sdlc-job">Summary below</a>; <a href="#loop">full detail</a>.</td><td><code>factory next</code> or <code>factory run</code></td><td>Only what the job cannot settle.</td><td><code>factory/jobs/&lt;id&gt;/</code></td></tr>
+  <tr><td><b><a href="#pr">5 Merge</a></b><br>integrate</td><td>An approved job merges into your default branch, or through a pull request that waits for your CI (<a href="#pr">setting</a>).</td><td>nothing extra</td><td>A required review on the pull request, if your repository has one.</td><td>the code on your default branch</td></tr>
+  <tr><td><b><a href="#releases">6 Release</a></b><br>version</td><td>Finished jobs become a changelog entry; tests run on that exact commit; it is merged and tagged (<a href="#releases">off by default</a>).</td><td><code>factory release</code></td><td>The version number, and a yes before the tag.</td><td><code>CHANGELOG.md</code>, a <code>v</code> tag. With pull request delivery the tag is pushed for you; with local delivery you push it.</td></tr>
+  <tr><td><b><a href="#releases">7 Deploy</a></b><br>yours</td><td><b>The factory never deploys.</b> An optional template, started when a <code>v</code> tag reaches GitHub, deploys it to staging with your commands, smoke tests it and rolls back if that fails, hangs or is cancelled.</td><td>your pipeline</td><td>Everything about production.</td><td>a staging deploy</td></tr>
+  <tr><td><b>8 Learn</b><br>feedback</td><td>A retro proposes lessons from finished jobs. A failed staging deploy can be read back into the queue through an intake source you add.</td><td><code>factory retro</code></td><td>Which lessons become standing rules.</td><td><code>factory/learnings.md</code>, <code>CLAUDE.md</code></td></tr>
+</table>
+<p>Commands are shortened here: type <code>/software-factory:factory</code> where the table says <code>factory</code>. You do not have to start at stage 1; for one small change, <code>factory &lt;the change&gt;</code> goes straight to stage 4.</p>
+
+<h3 id="sdlc-job">Stage 4: the life of one job</h3>
+<ol>
+  <li><b>Spec.</b> What the job must do, what it must not, and testable acceptance criteria. An open product question stops the job here, before any code.</li>
+  <li><b>Build.</b> A builder writes code and tests on the branch <code>factory/&lt;id&gt;</code>, in its own working copy, so your checkout stays on the default branch.</li>
+  <li><b>Verify.</b> The factory runs your tests (and lint and build, if you listed them) itself. A failure gets one fix attempt, then stops for you.</li>
+  <li><b>Review.</b> Separate reviewers read the change in parallel: security and code always; UX, UI and architecture when the job calls for them.</li>
+  <li><b>Triage.</b> Findings are checked and sorted. Real ones go back to the builder, then verify and review run again. There are at most two review rounds. A choice that is yours stops the job.</li>
+  <li><b>Approve.</b> A final agent answers <code>APPROVE</code> or <code>ESCALATE</code>. Escalate means you decide.</li>
+</ol>
+<div class="callout"><b>What keeps it honest.</b> A change to the acceptance criteria needs your yes. Nothing merges on tests that no longer match the code. An agent that writes outside its own files blocks the job. A criterion only a person can check is tagged <code>[sign-off]</code> and waits for you.</div>
+<p>A job that needs you is parked as <code>needs-human</code> with a specific question. You answer with <code>approve</code>, <code>rework</code> or the dashboard, and it carries on. See <a href="#asks">When it asks you</a>.</p>
+
+<h3 id="sdlc-drive">How much of it runs by itself</h3>
+<table>
+  <tr><th>Mode</th><th>What it does</th></tr>
+  <tr><td><code>factory &lt;change&gt;</code> or <code>factory next</code></td><td>One job, with you there to answer.</td></tr>
+  <tr><td><code>factory run</code></td><td>Works down the backlog. Parked jobs wait in an inbox while it carries on; by default it stops after two parked jobs in a row.</td></tr>
+  <tr><td><a href="#unattended-runs">Unattended</a></td><td>The same run on a schedule with nobody there, within a time and spending limit.</td></tr>
+  <tr><td><a href="#parallel">Parallel jobs</a></td><td>Up to four jobs built side by side, then merged one at a time.</td></tr>
+</table>
+<p>No mode releases or tags, and the factory never deploys. It also does not monitor the running product or handle incidents.</p>
 
 <h2 id="install">2. Install once, then init each project</h2>
 <p>Install the plugin in Claude Code. The planner runs on Claude Fable, which may bill to usage credits; without access to it, the planner runs on Opus.</p>
@@ -324,9 +375,10 @@ claude
   <span class="step">1 Spec</span><span class="arrow">→</span>
   <span class="step">2 Gate</span><span class="arrow">→</span>
   <span class="step">3 Build</span><span class="arrow">→</span>
-  <span class="step">4 Review</span><span class="arrow">→</span>
-  <span class="step">5 Triage</span><span class="arrow">→</span>
-  <span class="step">6 Approve</span><span class="arrow">→</span>
+  <span class="step">4 Verify</span><span class="arrow">→</span>
+  <span class="step">5 Review</span><span class="arrow">→</span>
+  <span class="step">6 Triage</span><span class="arrow">→</span>
+  <span class="step">7 Approve</span><span class="arrow">→</span>
   <span class="step">merged</span>
 </div>
 <table>
