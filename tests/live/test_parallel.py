@@ -3,11 +3,11 @@ from helpers import read_json, write_json
 from helpers.live import Live, role_of
 from helpers.projects import TOY_ITEM, toy_project
 
-ITEMS = (  # different files, so the two cannot conflict
-    "- [ ] B1 Add slugify(text) in a new module slug.py, with tests in test_slug.py: lowercase words joined by "
-    "single hyphens, punctuation dropped\n"
-    "- [ ] B2 Add initials(name) in a new module names.py, with tests in test_names.py: the first letter of each "
-    "word, upper case\n")
+ITEMS = (  # different files, so no conflict; plain integers, so nothing is left for a human to decide
+    "- [ ] B1 Add clamp(value, low, high) for integers in a new module clamp.py, with tests in test_clamp.py: "
+    "returns low if value < low, high if value > high, else value; callers always pass int with low <= high\n"
+    "- [ ] B2 Add is_even(n) for integers in a new module parity.py, with tests in test_parity.py: True when n is "
+    "divisible by 2; callers always pass int\n")
 
 
 def test_two_jobs_run_side_by_side_and_both_merge(fx):
