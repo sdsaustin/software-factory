@@ -209,7 +209,7 @@ th{background:var(--code)}
   "sources": [{"name": "deps", "command": "python3 scripts/outdated.py", "auto_ready": false, "max_per_pull": 5}]
 }</code></pre>
 <p>A source command prints lines such as <code>{"key": "requests-2.32", "title": "Update requests to 2.32", "body": "...", "severity": "critical"}</code>. <code>key</code> (letters, digits, <code>. _ -</code>) is what stops the same item arriving twice. Ideas: dependency updates, security scanner findings, flaky tests, production error groups, failed smoke tests. A <code>critical</code> item is picked first and notifies at once. Commands run with an empty <code>HOME</code>, so give them any token they need as an environment variable. <b>Remove personal data in the command</b>: what it prints is committed to your repository. Secrets that look like secrets are masked, which is no guarantee. A flaky-test job may fix the cause; it may not skip or weaken the test.</p>
-<p>For issues: the text is read once, when the issue is first seen (remove and re-apply the label to have it read again, before its job starts), and comments are never read. The issue gets short status comments written by the factory. <b>Do not put the label in an issue template</b>: anyone who uses the template would be adding work to your factory.</p>
+<p>For issues: the text is read once, when the issue is first seen (remove and re-apply the label to have it read again, before its job starts), and comments are never read. The issue gets short status comments written by the factory: queued when promoted, the link when a pull request opens, then parked or done. <b>Do not put the label in an issue template</b>: anyone who uses the template would be adding work to your factory.</p>
 
 <h2 id="commands">Commands</h2>
 <table>

@@ -30,7 +30,7 @@ try:
 except ImportError:  # Windows: no lock; the factory runs one writer at a time there
     fcntl = None
 
-VERSION = "2.9.0"           # plugin version this copy shipped with
+VERSION = "2.9.1"           # plugin version this copy shipped with
 BOARD_VERSION = 2
 CONFIG_VERSION = 1
 
@@ -2361,6 +2361,7 @@ def _deliver_step(fac, cfg, job_id):
         dlv = {"pr": pr["number"], "url": pr["url"], "head": head, "ci": "pending",
                "ci_fixes": (dlv or {}).get("ci_fixes", 0), "pushed_at": now()}
         _record_delivery(fac, cfg, job_id, dlv, "pushed")
+        announce(fac, cfg, [source_key(fac, job)], opened=pr["url"])
         return "wait"
 
     if dlv.get("head") != head:  # someone else pushed this commit: start the clock for it
@@ -2711,7 +2712,7 @@ def intake_pull(fac, cfg, timeout):
             print(f"NEW {key}")
             if item["severity"] == "critical":
                 print(f"CRITICAL {key}")
-        promoted = {}
+        promoted, queued = {}, []
         for item in index["items"]:
             cap, auto = caps.get(item["source"], (0, False))
             if not auto or item["status"] != "new" or item["key"] not in listed or promoted.get(item["source"], 0) >= cap:
@@ -2722,10 +2723,12 @@ def intake_pull(fac, cfg, timeout):
                 print(f"SKIPPED promotion: {e}")
                 break
             promoted[item["source"]] = promoted.get(item["source"], 0) + 1
+            queued.append(item["key"])
             print(f"PROMOTED {item['key']} {number}")
         if added or found:
             save_intake(fac, index)
         waiting = sum(1 for i in index["items"] if i["status"] == "new")
+    announce(fac, cfg, queued)
     print(f"waiting for promotion: {waiting}")
     return 0
 
@@ -2739,20 +2742,38 @@ def source_key(fac, job):
     return None
 
 
-def intake_sync(fac, cfg):
-    """Tell each issue where its work stands, in the factory's own words only. Each message is posted once."""
+def announce(fac, cfg, keys, opened=None):
+    """Comment now on these items, while their work is still under way. Never fails the command that calls it."""
+    keys = {k for k in keys if k and k.startswith("github-")}
+    if not keys or not config_value(cfg, "intake.github_issues.enabled"):
+        return
+    try:
+        # The notes go to stderr: callers read the command's own output.
+        with contextlib.redirect_stdout(sys.stderr):
+            intake_sync(fac, cfg, keys, opened)
+    except (CannotRun, Refused, OSError, ValueError, KeyError, TypeError) as e:
+        print(f"SKIPPED comment: {clean(e, 160)}", file=sys.stderr)
+
+
+def intake_sync(fac, cfg, only=None, opened=None):
+    """Tell each issue where its work stands, in the factory's own words only. Each message is posted once.
+
+    `only` limits this to some keys; `opened` is the URL of a pull request that was just opened for them.
+    """
     if not config_value(cfg, "intake.github_issues.enabled"):
         print("issue intake is off")
         return 0
     board = fac.load_board()
     jobs = {j["item"]: j for j in board["jobs"] if j.get("item")}
     for item in intake_index(fac)["items"]:
-        if item["source"] != "github" or item["status"] != "promoted":
+        if item["source"] != "github" or item["status"] != "promoted" or (only is not None and item["key"] not in only):
             continue
         job = jobs.get(item["backlog"])
         stage = job["stage"] if job else None
         url = ((job or {}).get("delivery") or {}).get("url")
-        if stage == "done":
+        if opened:  # said as it happens: a job approved by a human is still in needs-human here
+            state, text = "pr", f"pull request: {opened}"
+        elif stage == "done":
             state, text = "done", "done." + (f" {url}" if url else "")
         elif stage == "cancelled":
             continue
@@ -2809,6 +2830,8 @@ def cmd_intake(fac, args):
             fac.append_event({"kind": "intake", "action": "dismissed", "key": item["key"]}, cfg)
             print(f"dismissed {item['key']}")
         save_intake(fac, index)
+    if args.action == "promote":
+        announce(fac, cfg, [args.key])
     return 0
 
 

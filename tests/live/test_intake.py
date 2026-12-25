@@ -84,8 +84,9 @@ def test_a_labelled_issue_is_merged_and_closed(fx):
         comments = [c["body"] for c in issue["comments"]]
         print("  comments: " + json.dumps(comments))
         assert issue["state"] == "CLOSED", issue["state"]
-        assert any(c.startswith("software-factory: done.") and job["delivery"]["url"] in c for c in comments), comments
-        assert len(comments) == len(set(comments)), comments
+        url = job["delivery"]["url"]
+        assert comments == [f"software-factory: queued as backlog item {job['item']}.",
+                            f"software-factory: pull request: {url}", f"software-factory: done. {url}"], comments
         assert f"Fixes #{number}" in gh("pr", "view", str(job["delivery"]["pr"]), "--repo", slug, "--json", "body",
                                         "--jq", ".body")
         published = json.loads(fx.git(repo, "show", "origin/main:factory/intake/index.json"))["items"][0]

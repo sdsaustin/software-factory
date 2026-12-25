@@ -320,3 +320,67 @@ def test_dashboard_queues_a_promotion_only_for_a_waiting_item(fx):
     fx.ctl(repo, "intake", "promote", "deps-a")
     assert ask(key="deps-a")
 
+
+def _comments(fake):
+    return [c for c in _calls(fake) if c.startswith("issue comment")]
+
+
+def test_queued_is_said_at_promotion(fx):
+    repo = toy_project(fx)
+    fake = _gh(fx, repo, [{"number": 5, "title": "t", "body": "b"}, {"number": 6, "title": "u", "body": "b"}])
+    _config(fx, repo, github_issues={"enabled": True, "label": "factory", "auto_ready": True})
+    r = fx.ctl(repo, "intake", "pull")
+    assert "COMMENTED" not in r.stdout and "COMMENTED github-5 queued" in r.stderr, r.stdout + r.stderr
+    _pull(fx, repo)
+    assert len(_comments(fake)) == 2, _comments(fake)
+
+    _config(fx, repo, github_issues={"enabled": True, "label": "factory", "auto_ready": False})
+    _gh(fx, repo, [{"number": 7, "title": "v", "body": "b"}])
+    _pull(fx, repo)
+    assert len(_comments(fake)) == 2, "nothing is said about an item that is only waiting"
+    fx.ctl(repo, "intake", "promote", "github-7")
+    assert _comments(fake)[-1].startswith("issue comment 7 --body software-factory: queued as backlog item B")
+
+
+def _issue_job(fx, plan):
+    """An approved job in pr mode whose backlog item came from issue 9."""
+    from scenarios.test_delivery import _approved, _setup
+    repo, origin, fake = _setup(fx, dict({"issues": [{"number": 9, "title": "t", "body": "b"}]}, **plan))
+    _config(fx, repo, github_issues={"enabled": True, "label": "factory", "auto_ready": True})
+    _pull(fx, repo)
+    fx.git(repo, "add", "factory")
+    fx.git(repo, "commit", "-qm", "factory: intake")
+    _approved(fx, repo)
+    data = read_json(repo / "factory" / "board.json")
+    data["jobs"][0]["item"] = _index(repo)["github-9"]["backlog"]
+    write_json(repo / "factory" / "board.json", data)
+    return repo, fake
+
+
+def test_the_pull_request_is_said_when_it_opens(fx):
+    repo, fake = _issue_job(fx, {})
+    r = fx.ctl(repo, "deliver", JOB)
+    assert r.stdout.strip() == "NEXT: wait", r.stdout
+    said = "issue comment 9 --body software-factory: pull request: https://github.com/example/proj/pull/1"
+    assert _comments(fake)[-1] == said and len(_comments(fake)) == 2, _comments(fake)
+    assert fx.ctl(repo, "deliver", JOB).stdout.strip() == "NEXT: done", "the recorded comment does not block the merge"
+    assert len(_comments(fake)) == 2, _comments(fake)
+
+
+def test_a_refused_comment_does_not_disturb_pull_or_delivery(fx):
+    repo, fake = _issue_job(fx, {"comment": "refuse"})
+    assert _index(repo)["github-9"]["status"] == "promoted" and _index(repo)["github-9"]["commented"] == []
+    r = fx.ctl(repo, "deliver", JOB)
+    assert r.stdout.strip() == "NEXT: wait" and "SKIPPED github-9" in r.stderr, r.stdout + r.stderr
+    assert job(repo)["delivery"]["pr"] == 1
+
+
+def test_delivery_of_other_work_comments_on_nothing(fx):
+    from scenarios.test_delivery import _approved, _setup
+    repo, _, fake = _setup(fx)
+    _config(fx, repo, github_issues={"enabled": True, "label": "factory", "auto_ready": False})
+    fx.git(repo, "commit", "-qam", "factory: intake on")
+    _approved(fx, repo)
+    fx.ctl(repo, "deliver", JOB)
+    assert not [c for c in _calls(fake) if c.startswith("issue ")], _calls(fake)
+

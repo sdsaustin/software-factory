@@ -71,6 +71,7 @@ ol>li,ul>li{margin:6px 0}
   <tr><td>2.7.0</td><td>Optional merging through pull requests with CI; a lock on factory state</td><td>Run init to refresh <code>factoryctl.py</code> and <code>config.json</code>. Pull request delivery stays off unless you turn on <code>delivery.mode: pr</code>. In both modes a new build now clears an earlier approval.</td></tr>
   <tr><td>2.8.0</td><td>Unattended runs: <code>factory/unattended.py</code> and an optional GitHub Actions workflow</td><td>Run init to add <code>unattended.py</code> and refresh <code>factoryctl.py</code> and <code>config.json</code>. Nothing runs unattended until you start or schedule it.</td></tr>
   <tr><td>2.9.0</td><td>Intake: GitHub issues, your own source commands and proposed follow-ups can feed the backlog</td><td>Run init to refresh <code>factoryctl.py</code>, <code>unattended.py</code>, <code>server.py</code>, the dashboard and <code>config.json</code>. Every source is off until you turn it on. A GitHub Actions workflow you copied earlier keeps its plugin tag: change <code>ref</code> to <code>v2.9.0</code> once that tag exists, and give the token Issues read/write if you turn issue intake on.</td></tr>
+  <tr><td>2.9.1</td><td>Issue comments are posted while the job runs: queued at promotion, the link when the pull request opens</td><td>Run init to refresh <code>factoryctl.py</code>. A copied GitHub Actions workflow keeps its plugin tag: change <code>ref</code> to <code>v2.9.1</code> once that tag exists.</td></tr>
 </table>
 
 <h2 id="plugin">1. Update the plugin</h2>

@@ -14,4 +14,4 @@ Work from outside the factory reaches the backlog through `factory/factoryctl.py
 
 `/factory intake promote <key>` and `/factory intake dismiss <key>` do step 3 and 4 for one item.
 
-**Status comments**: `intake sync` tells each issue that its item is queued, parked (reason code only), in a pull request, or done, in fixed words, once each. Never write a comment on an issue yourself. In pull request delivery the PR body carries `Fixes #<n>`, so the merge closes the issue.
+**Status comments**: each issue is told that its item is queued, parked (reason code only), in a pull request, or done, in fixed words, once each. `factoryctl` posts "queued" itself at promotion and the pull request link when `deliver` opens it; `intake sync` posts whatever is still owed. Never write a comment on an issue yourself. In pull request delivery the PR body carries `Fixes #<n>`, so the merge closes the issue.
