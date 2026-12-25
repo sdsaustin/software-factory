@@ -112,6 +112,15 @@ def test_pass_3_requires_context_tags_and_caps_platform(fx):
     assert "more than 20% of backlog items are _platform" in run(fx, repo, "--pass", "3", ok=False)
 
 
+def test_an_intake_line_needs_no_context_tag(fx):
+    repo = toy_project(fx)
+    domain(repo)
+    write(repo, {"docs/epics.md": EPICS, "factory/backlog.md": BACKLOG + "- [ ] B6 a crash on pay [src:errors-e1]\n"})
+    run(fx, repo, "--pass", "3")
+    write(repo, {"factory/backlog.md": BACKLOG + "- [ ] B6 a crash [ctx:ghost] [src:errors-e1]\n"})
+    assert "B6: context 'ghost'" in run(fx, repo, "--pass", "3", ok=False)
+
+
 def test_brownfield_doc_pass_checks_owned_paths_exist(fx):
     repo = toy_project(fx)
     arch = ("# Architecture\n## Components and boundaries\n- cli.py\n\n## Run and test commands\n- Test: none (x)\n"

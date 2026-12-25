@@ -49,6 +49,12 @@ def merge(pr, how):
 
 
 args = sys.argv[1:]
+with open(HOME / "calls.log", "a") as log:
+    log.write(" ".join(args) + "\n")
+if args[:1] == ["api"] and any(a.endswith("/events") for a in args):
+    number = next(a for a in args if a.endswith("/events")).split("/")[-2]
+    print(load("plan.json", {}).get("labelled", {}).get(number, "2026-01-01T00:00:00Z"))
+    sys.exit(0)
 if args[:2] == ["auth", "status"]:
     sys.exit(0)
 if args[:1] == ["api"] and args[-1].endswith("/status"):
@@ -60,8 +66,6 @@ if args[:1] == ["api"] and args[-1].endswith("/status"):
 if args[:2] == ["api", "user"]:
     print("factory-bot")
     sys.exit(0)
-with open(HOME / "calls.log", "a") as log:
-    log.write(" ".join(args) + "\n")
 state, plan = load("state.json", {"prs": []}), load("plan.json", {})
 opt = lambda name: args[args.index(name) + 1]
 find = lambda n: next((p for p in state["prs"] if str(p["number"]) == n), None)
@@ -99,6 +103,11 @@ elif cmd in (["pr", "view"], ["pr", "checks"], ["pr", "merge"]):
         if opt("--match-head-commit") != view(pr)["headRefOid"]:
             fail("GraphQL: Head branch was modified. Review and try the merge again.")
         merge(pr, plan.get("merge", "merge"))
+elif cmd == ["issue", "list"]:
+    print(json.dumps(plan.get("issues", [])))
+elif cmd == ["issue", "comment"]:
+    if plan.get("comment") == "refuse":
+        fail("GraphQL: Resource not accessible by personal access token (addComment)")
 elif cmd == ["run", "list"]:
     bucket = plan.get("checks", "pass")
     run = lambda event, status, conclusion: {"workflowName": "tests", "event": event, "status": status,

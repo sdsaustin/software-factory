@@ -107,6 +107,7 @@ table.ev{border-collapse:collapse;width:100%;font-size:12px}table.ev td{border-t
   <div id="run" class="panel"></div>
   <div id="inbox"></div>
   <div class="row">
+    <div class="panel" id="intakewrap" style="display:none"><h2 class="sec">Waiting for you to promote</h2><div id="intake"></div></div>
     <div class="panel"><h2 class="sec">Backlog queue</h2><div id="backlog"></div></div>
     <div class="panel"><h2 class="sec">Epics</h2><div id="epics"></div><div id="ctxwrap" style="display:none"><h2 class="sec" style="margin-top:14px">Contexts</h2><div id="ctxs"></div></div></div>
   </div>
@@ -177,7 +178,7 @@ function renderRun(b,items,jobs){
 }
 /* ---- Human actions: inbox.json entries, option buttons, queue (server) or copy (read-only) ---- */
 const CMD="/software-factory:factory";
-let BOARD={},JOBS=[],ITEMS=[],ENTRIES=null,MD="",PENDING=[],APPLIED=[],VERIFY={},SERVER=false,TOKEN=null,lastSig="";
+let BOARD={},JOBS=[],ITEMS=[],ENTRIES=null,MD="",PENDING=[],APPLIED=[],INTAKE=[],VERIFY={},SERVER=false,TOKEN=null,lastSig="";
 const UI={sel:{},note:{},confirm:{},msg:{},cmd:{}};
 try{
   const m=location.hash.match(/t=([\w-]+)/);
@@ -247,7 +248,7 @@ function renderInbox(){
       ? sections.map(s=>`<details open><summary>${esc(s.h)}</summary><div class="md">${mdToHtml(s.body)}</div></details>`).join("")
       : parked.map(j=>`<details><summary>${esc(j.id)} ${esc(j.title||"")}</summary><pre>${esc(j.parked_reason||"See decision.md or spec.md Open decisions.")}</pre></details>`).join("");
   }
-  const log=APPLIED.slice(-8).reverse().map(a=>`<div class="item"><span class="pill ${a.result==="applied"?"done":a.result==="rejected"?"blocked":"parked"}">${esc(a.result)}</span><span class="t">${esc(a.type)} ${esc(a.job||"")} <span class="dep">${esc(a.detail||"")}</span></span></div>`).join("");
+  const log=APPLIED.slice(-8).reverse().map(a=>`<div class="item"><span class="pill ${a.result==="applied"?"done":a.result==="rejected"?"blocked":"parked"}">${esc(a.result)}</span><span class="t">${esc(a.type)} ${esc(a.job||a.key||"")} <span class="dep">${esc(a.detail||"")}</span></span></div>`).join("");
   if(!body&&!log){$("inbox").innerHTML="";return}
   const n=(ENTRIES&&ENTRIES.length)||parked.length;
   const mode=canQueue()?`Clicking queues the action; it runs when you enter <code>${CMD} apply</code>.`
@@ -286,6 +287,7 @@ document.addEventListener("click",ev=>{
   const b=ev.target.closest("[data-act]"); if(!b||b.disabled) return;
   const act=b.dataset.act, job=b.dataset.job, e=job&&(ENTRIES||[]).find(x=>x.job===job);
   if(act==="copytext") return copyText("run",b.dataset.text);
+  if(act==="promote"){const key=b.dataset.key;return canQueue()?queue({type:"promote",job:null,key},key):copyText(key,`python3 factory/factoryctl.py intake promote ${key}`)}
   if(act==="resume"){return canQueue()?queue({type:"resume",job:null},"run"):copyText("run",`${CMD} run resume`)}
   if(!e) return;
   if(act==="pick"){(UI.sel[job]=UI.sel[job]||{})[b.dataset.q]=b.dataset.k;UI.confirm[job]=false;UI.msg[job]="";return paint(true)}
@@ -301,7 +303,7 @@ document.addEventListener("click",ev=>{
 });
 document.addEventListener("input",ev=>{const j=ev.target.dataset&&ev.target.dataset.note; if(j) UI.note[j]=ev.target.value});
 function paint(force){
-  renderRun(BOARD,ITEMS,JOBS);renderBacklog(ITEMS);renderEpics(ITEMS);renderContexts(ITEMS,JOBS);render(JOBS);
+  renderRun(BOARD,ITEMS,JOBS);renderIntake();renderBacklog(ITEMS);renderEpics(ITEMS);renderContexts(ITEMS,JOBS);render(JOBS);
   const sig=JSON.stringify([ENTRIES,MD,PENDING,APPLIED,SERVER,!!TOKEN,VERIFY,JOBS.map(j=>j.stage)]);
   if(force||sig!==lastSig){lastSig=sig;renderInbox()}
 }
@@ -316,6 +318,18 @@ function renderEpics(items){
   const ks=Object.keys(eps).sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
   $("epics").innerHTML=ks.length?ks.map(k=>`<div class="ep"><span>${k}</span><div class="track"><i class="d" style="width:${100*eps[k].d/eps[k].n}%"></i></div><span>${eps[k].d}/${eps[k].n}</span></div>`).join(""):'<div class="empty">No [E&lt;n&gt;] tags in the backlog.</div>';
 }
+/* Intake: items from outside the factory. Their titles are other people's text, so every one is escaped. */
+function renderIntake(){
+  const waiting=INTAKE.filter(i=>i.status==="new");
+  $("intakewrap").style.display=waiting.length?"":"none";
+  $("intake").innerHTML=waiting.map(i=>{
+    const queued=PENDING.some(a=>a.type==="promote"&&a.key===i.key), k=esc(i.key);
+    return `<div class="item"><span class="t">${k} ${esc(i.title)}${i.severity?` <span class="badge">${esc(i.severity)}</span>`:""}</span> `
+      +(queued?`<span class="dep">queued: run <code>${CMD} apply</code></span>`:`<button data-act="promote" data-key="${k}">${canQueue()?"Queue: add to backlog":"Copy command"}</button>`)
+      +(UI.msg[i.key]?` <span class="dep">${esc(UI.msg[i.key])}</span>`:"")
+      +(UI.cmd[i.key]?`<input class="cmd" readonly value="${esc(UI.cmd[i.key])}" onclick="this.select()">`:"")+`</div>`;
+  }).join("");
+}
 /* Contexts panel: only when the backlog has [ctx:<id>] tags (a project with a domain model). */
 function renderContexts(items,jobs){
   const cs={}; items.forEach(i=>{if(!i.ctx)return;const c=(cs[i.ctx]=cs[i.ctx]||{n:0,d:0,a:0});c.n++;if(i.status==="done")c.d++;else if(i.status==="active"||i.status==="parked")c.a++});
@@ -329,6 +343,8 @@ async function load(force){
       fetch("board.json?"+Date.now()).then(r=>r.json()),txt("backlog.md"),txt("inbox.md"),
       jsonOf("inbox.json"),txt("actions.jsonl"),jsonOf("actions-applied.json"),
       fetch("api/ping").then(r=>r.ok).catch(()=>false)]);
+    const intake=await jsonOf("intake/index.json");
+    INTAKE=intake&&Array.isArray(intake.items)?intake.items:[];
     BOARD=b;JOBS=b.jobs||[];ITEMS=classify(parseBacklog(bl),JOBS);MD=ib;SERVER=ping;
     ENTRIES=inj&&Array.isArray(inj.entries)?inj.entries:null;
     APPLIED=(app&&Array.isArray(app.applied))?app.applied:[];

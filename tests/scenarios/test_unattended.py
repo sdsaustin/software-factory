@@ -249,3 +249,50 @@ def test_settings_are_validated_and_migrated(fx):
     fx.ctl(repo, "migrate", "--apply")
     assert read_json(cfg_path)["unattended"] == {"credential": "subscription", "max_usd": 20, "max_minutes": 240,
                                                  "notify_command": None}
+
+
+def _intake(fx, repo, items, auto_ready=False):
+    lines = "".join(json.dumps(i) + "\n" for i in items)
+    (fx.root / "items.jsonl").write_text(lines)
+    cfg_path = repo / "factory" / "config.json"
+    cfg = read_json(cfg_path)
+    cfg["intake"]["sources"] = [{"name": "errors", "command": f"cat {fx.root}/items.jsonl", "auto_ready": auto_ready}]
+    write_json(cfg_path, cfg)
+    fx.git(repo, "commit", "-qam", "factory: intake")
+
+
+def _empty_backlog(fx, repo):
+    (repo / "factory" / "backlog.md").write_text("# Backlog\n")
+    fx.git(repo, "commit", "-qam", "factory: drained")
+
+
+def test_an_intake_item_starts_a_run_and_a_critical_one_notifies_at_once(fx):
+    repo, fake = _setup(fx)
+    _empty_backlog(fx, repo)
+    log = fx.root / "all.jsonl"
+    cfg_path = repo / "factory" / "config.json"
+    cfg = read_json(cfg_path)
+    cfg["unattended"]["notify_command"] = f"cat >> {log}"
+    write_json(cfg_path, cfg)
+    _intake(fx, repo, [{"key": "e1", "title": "LEAKED crash", "severity": "critical"}], auto_ready=True)
+    r, summary = _wrapper(fx, repo)
+    assert r.returncode == 0 and summary["status"] == "finished", r.stdout + r.stderr
+    sent = [json.loads(ln) for ln in log.read_text().splitlines()]
+    assert sent[0] == {"status": "critical intake", "items": ["errors-e1"]} and sent[-1] == summary
+    assert "LEAKED" not in log.read_text() and len(_calls(fake)) == 1
+    _wrapper(fx, repo)
+    assert len([ln for ln in log.read_text().splitlines() if "critical intake" in ln]) == 1
+
+
+def test_a_runner_keeps_what_it_collected_when_there_is_nothing_to_run(fx):
+    repo, fake = _setup(fx, pr=True)
+    _empty_backlog(fx, repo)
+    _intake(fx, repo, [{"key": "e1", "title": "a crash"}])
+    fx.git(repo, "push", "-q", "origin", "main")
+    plugin = fx.root / "plugin"
+    plugin.mkdir()
+    r, summary = _wrapper(fx, repo, "run", "--plugin-dir", str(plugin), CI="true", CLAUDE_CODE_OAUTH_TOKEN="t")
+    assert r.returncode == 0 and summary["status"] == "nothing to do", r.stdout + r.stderr
+    assert _calls(fake) == [] and "not_saved" not in summary, r.stderr
+    origin = fx.root / "origin.git"
+    assert "errors-e1" in fx.git(origin, "show", "main:factory/intake/index.json")

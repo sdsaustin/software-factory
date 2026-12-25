@@ -28,5 +28,17 @@
     "max_usd": 20,
     "max_minutes": 240,
     "notify_command": null
+  },
+  "intake": {
+    "github_issues": {
+      "enabled": false,
+      "label": "factory",
+      "auto_ready": false
+    },
+    "followups": {
+      "enabled": false,
+      "auto_ready": false
+    },
+    "sources": []
   }
 }

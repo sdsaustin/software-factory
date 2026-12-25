@@ -30,7 +30,9 @@ BOARD = os.path.join(ROOT, "board.json")
 INBOX = os.path.join(ROOT, "inbox.json")
 MAX_BODY = 16 * 1024
 JOB_RE = re.compile(r"^\d{3,}-[a-z0-9][a-z0-9-]{0,60}$")
-TYPES = {"approve", "rework", "resume", "signoff"}
+TYPES = {"approve", "rework", "resume", "signoff", "promote"}
+INTAKE = os.path.join(ROOT, "intake", "index.json")
+KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,30}-[A-Za-z0-9][A-Za-z0-9._-]{0,60}$")
 CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 LOCK = threading.Lock()
 DOCTOR = {"at": 0.0, "result": None}
@@ -73,6 +75,16 @@ def has_signoff_entry(job):
     return any(isinstance(e, dict) and e.get("job") == job and e.get("reason") == "SIGN-OFF" for e in entries)
 
 
+def waiting_item(key):
+    """True if the intake index lists this key as not yet promoted or dismissed."""
+    try:
+        with open(INTAKE, encoding="utf-8") as f:
+            items = json.load(f).get("items", [])
+    except (OSError, ValueError, AttributeError):
+        return False
+    return any(isinstance(i, dict) and i.get("key") == key and i.get("status") == "new" for i in items)
+
+
 def validate(d, board):
     """Return an error string, or None if the action is acceptable."""
     if not isinstance(d, dict):
@@ -81,7 +93,11 @@ def validate(d, board):
     if t not in TYPES:
         return "unknown action type"
     job = d.get("job")
-    if t == "resume":
+    if t == "promote":
+        key = d.get("key")
+        if job is not None or not isinstance(key, str) or not KEY_RE.match(key) or not waiting_item(key):
+            return "no such intake item waiting for promotion"
+    elif t == "resume":
         if job is not None:
             return "resume takes no job"
         if (board.get("run") or {}).get("status") != "stopped":
@@ -187,6 +203,8 @@ def make_handler(port, token):
                 "answers": d.get("answers", {}),
                 "note": CTRL_RE.sub("", d.get("note", "")).strip(),
             }
+            if rec["type"] == "promote":
+                rec["key"] = d["key"]
             with LOCK:
                 with open(ACTIONS, "a", encoding="utf-8") as f:
                     f.write(json.dumps(rec) + "\n")

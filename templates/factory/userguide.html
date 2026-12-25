@@ -202,6 +202,15 @@ th{background:var(--code)}
 </table>
 <div class="callout"><b>Round cap.</b> At most two review rounds. If patch items remain after round 2, the approver decides, and will usually escalate. A <code>/factory rework</code> grants two more rounds.</div>
 
+<p><b>Work from outside (optional).</b> <code>intake</code> in <code>factory/config.json</code> can bring three things into the backlog, all off by default: open GitHub issues carrying a label (<code>github_issues</code>), your own commands that print one JSON item per line (<code>sources</code>), and follow-ups marked <code>(proposed)</code> (<code>followups</code>). New items wait under <code>factory/intake/</code> until you promote them, from the dashboard or with <code>/factory intake promote &lt;key&gt;</code>. With <code>auto_ready</code> true they join the backlog by themselves (at most 5 issues at a time) and can become merged code with no one reading them first, so turn it on only for a source you trust.</p>
+<pre><code>"intake": {
+  "github_issues": {"enabled": true, "label": "factory", "auto_ready": false},
+  "followups": {"enabled": false, "auto_ready": false},
+  "sources": [{"name": "deps", "command": "python3 scripts/outdated.py", "auto_ready": false, "max_per_pull": 5}]
+}</code></pre>
+<p>A source command prints lines such as <code>{"key": "requests-2.32", "title": "Update requests to 2.32", "body": "...", "severity": "critical"}</code>. <code>key</code> (letters, digits, <code>. _ -</code>) is what stops the same item arriving twice. Ideas: dependency updates, security scanner findings, flaky tests, production error groups, failed smoke tests. A <code>critical</code> item is picked first and notifies at once. Commands run with an empty <code>HOME</code>, so give them any token they need as an environment variable. <b>Remove personal data in the command</b>: what it prints is committed to your repository. Secrets that look like secrets are masked, which is no guarantee. A flaky-test job may fix the cause; it may not skip or weaken the test.</p>
+<p>For issues: the text is read once, when the issue is first seen (remove and re-apply the label to have it read again, before its job starts), and comments are never read. The issue gets short status comments written by the factory. <b>Do not put the label in an issue template</b>: anyone who uses the template would be adding work to your factory.</p>
+
 <h2 id="commands">Commands</h2>
 <table>
   <tr><th>Command</th><th>Use it to</th></tr>
@@ -213,6 +222,7 @@ th{background:var(--code)}
   <tr><td><code>/factory plan &lt;vision&gt;</code></td><td>Plan a whole product from a vision: brief, architecture decisions, epics, ordered backlog. Run it with no argument to resume.</td></tr>
   <tr><td><code>/factory plan &lt;capability&gt;</code></td><td>Existing, documented product: plan one capability (feature brief, new decisions only, epics and backlog lines appended). Run it with no argument to resume.</td></tr>
   <tr><td><code>/factory run [--max-jobs N] [--until E2] [--budget minutes]</code></td><td>Autonomous outer loop: runs every ready backlog item, parks any job that needs a human (questions go to <code>factory/inbox.md</code>, shown in the dashboard), keeps working on independent items, and stops on a circuit breaker. <code>/factory run resume</code> continues after you answer the inbox.</td></tr>
+  <tr><td><code>/factory intake</code></td><td>Collect issues and other outside work, then promote or dismiss each item (<code>/factory intake promote &lt;key&gt;</code>)</td></tr>
   <tr><td><code>/factory apply</code></td><td>Carry out the approve / rework / resume actions you queued by clicking on the dashboard</td></tr>
   <tr><td><code>/factory next</code></td><td>Run the first ready item in <code>factory/backlog.md</code> (unchecked, its <code>depends:</code> items done). It is ticked only when its job merges.</td></tr>
   <tr><td><code>/factory status</code></td><td>Print the board: each job's stage, track and verdicts</td></tr>
@@ -269,6 +279,7 @@ factory/
   board.json                       job state (changed only through factoryctl.py)
   factoryctl.py                    the state tool the orchestrator uses for every change
   events.jsonl                     history of every stage change: who, when, why
+  intake.md  intake/               work collected from issues and your sources, and what was promoted
   config.json                      your settings (verification commands on or off, run stop rule)
   backlog.md                       queue for /factory next and /factory run (B-ids, [E] epics, depends:)
   inbox.md  inbox.json             parked jobs waiting for you (written by /factory run); inbox.json drives the dashboard buttons
@@ -322,7 +333,7 @@ factory/
 <h3>Acting from the dashboard</h3>
 <p>Parked jobs appear under <b>Needs you</b> with their question and options; the recommended option is highlighted. Pick options (or <b>Use recommendations</b>), add a note if you want, and submit. Approve asks to confirm. The click is <b>queued</b> only. Then run:</p>
 <pre><code>&gt; /software-factory:factory apply</code></pre>
-<p>Apply re-validates each action against the current board, re-checks the test evidence before any merge (re-running the tests if the code has moved), and carries out <b>approve</b>, <b>rework</b>, <b>sign off</b> or <b>resume</b>. Results appear under <b>Recent actions</b>. Without the token (or with <code>http.server</code>) the buttons copy the equivalent command instead. The server listens on 127.0.0.1 only and can queue just those four actions, each only for a job that is waiting on it.</p>
+<p>Apply re-validates each action against the current board, re-checks the test evidence before any merge (re-running the tests if the code has moved), and carries out <b>approve</b>, <b>rework</b>, <b>sign off</b>, <b>add to backlog</b> (an intake item) or <b>resume</b>. Results appear under <b>Recent actions</b>. Without the token (or with <code>http.server</code>) the buttons copy the equivalent command instead. The server listens on 127.0.0.1 only and can queue just those four actions, each only for a job that is waiting on it.</p>
 
 <h2 id="human">Your role</h2>
 <ul>

@@ -29,6 +29,7 @@ ALLOWED_TOOLS = ["Bash(git merge --no-ff factory/*)", "Bash(python3 factory/fact
 CREDENTIAL_VARS = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]
 MID_JOB = ("spec", "build", "verify", "review", "triage", "decision")
 KILL_GRACE_SECONDS = 30
+SOURCE_TIMEOUT_SECONDS = 300  # per intake command: this happens before the run's own time limit starts
 
 
 class NotStarted(Exception):
@@ -247,7 +248,40 @@ def judge(started_before, board, code, result, timed_out, settings):
     return None
 
 
-def run(fac, plugin_dir, env):
+def intake_on(cfg):
+    return bool(ctl.config_value(cfg, "intake.github_issues.enabled") or
+                ctl.config_value(cfg, "intake.followups.enabled") or ctl.config_value(cfg, "intake.sources"))
+
+
+def pull_intake(fac):
+    """Collect new work before deciding whether there is anything to run; the keys of new critical items."""
+    code, out = factory_ctl(fac, "intake", "pull", "--timeout", str(SOURCE_TIMEOUT_SECONDS))
+    if code != 0:  # intake never stops a run
+        print(f"intake: {ctl.clean(out, 200)}", file=sys.stderr)
+        return []
+    lines = out.splitlines()
+    for line in lines:
+        if line.startswith("SKIPPED"):
+            print(f"intake: {line}", file=sys.stderr)
+    return [ln.split(" ", 1)[1] for ln in lines if ln.startswith("CRITICAL ")]
+
+
+def report_back(fac, env):
+    """After the work: say on each issue where it stands, then save. Problems are printed, never fatal."""
+    code, out = factory_ctl(fac, "intake", "sync")
+    for line in out.splitlines():
+        if code != 0 or line.startswith("SKIPPED"):
+            print(f"intake: {ctl.clean(line, 200)}", file=sys.stderr)
+    try:
+        saved = save(fac, env)
+    except (ctl.Refused, ctl.CannotRun) as e:
+        saved = [f"state not saved: {ctl.clean(e, 200)}"]
+    for problem in saved:
+        print(problem, file=sys.stderr)
+    return saved
+
+
+def run(fac, plugin_dir, env, notify_command=None):
     """(exit code, summary)."""
     ci = on_ci(env)
     cfg = fac.load_config()
@@ -271,9 +305,13 @@ def run(fac, plugin_dir, env):
         code, out = factory_ctl(fac, "restore")
         if code != 0:
             raise NotStarted(f"cannot restore job branches: {ctl.clean(out, 200)}")
+    critical = pull_intake(fac) if intake_on(cfg) else []
+    if critical and notify_command:  # at once, not when the run ends; keys only, never the item's text
+        notify(fac, notify_command, {"status": "critical intake", "items": critical}, env)
     board = fac.load_board()
     if nothing_to_do(fac, board):
-        return 0, dict(summarize(board, board, {}), status="nothing to do")
+        saved = report_back(fac, env) if intake_on(cfg) else []  # or a runner forgets what it just collected
+        return 0, dict(summarize(board, board, {}), status="nothing to do", **({"not_saved": len(saved)} if saved else {}))
     command, argv = build_command(settings, board, plugin_dir)
     started_before = (board.get("run") or {}).get("started")
     print(f"starting: {command} (cap {settings['max_usd']} USD, {settings['max_minutes']} minutes)", flush=True)
@@ -287,12 +325,7 @@ def run(fac, plugin_dir, env):
         after = fac.load_board()
         why = judge(started_before, after, code, result, timed_out, settings)
     finally:
-        try:
-            saved = save(fac, env)
-        except (ctl.Refused, ctl.CannotRun) as e:
-            saved = [f"state not saved: {ctl.clean(e, 200)}"]
-        for problem in saved:
-            print(problem, file=sys.stderr)
+        saved = report_back(fac, env)
     summary = summarize(board, after, result)
     summary["status"] = "failed" if why else "finished"
     if why:
@@ -325,7 +358,7 @@ def main(argv=None):
             print("\n".join(problems) or "saved")
             return 1 if problems else 0
         command = ctl.config_value(fac.load_config(), "unattended.notify_command")  # as it was before the run
-        code, summary = run(fac, args.plugin_dir, env)
+        code, summary = run(fac, args.plugin_dir, env, command)
     except NotStarted as e:
         code, summary = 2, {"status": "not started", "reason": str(e)}
     except (ctl.Refused, ctl.CannotRun) as e:

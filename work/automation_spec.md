@@ -154,6 +154,8 @@ GitHub specifics:
 
 With `auto_ready` true, promotion is automatic only for labelled issues, and at most 5 per run.
 
+As built (2.9.0): the ledger is `factory/intake/index.json`, and `intake.md` is written from it. `intake dismiss <key>` drops an item. The follow-ups source has its own switches, `intake.followups.{enabled, auto_ready}`, both false. A GitHub title is cleaned to plain words; a source line with an unusable `key` is skipped.
+
 **Acceptance:** duplicate pulls add nothing; a title containing newlines, backlog syntax or `(depends:` cannot create or alter another line; disabled intake calls no `gh`.
 
 ### FR-4: Maintenance and operate intake

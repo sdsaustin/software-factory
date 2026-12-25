@@ -3,8 +3,8 @@
 # Needs delivery.mode "pr" in factory/config.json and two repository secrets you create yourself:
 #   CLAUDE_CODE_OAUTH_TOKEN  printed by `claude setup-token` (your subscription)
 #   FACTORY_GITHUB_TOKEN     a fine-grained token for this repository: Contents and Pull requests read/write,
-#                            Actions read, Commit statuses read (Workflows read/write only if jobs may change
-#                            workflow files). Such a token cannot read check runs, so the factory judges CI by
+#                            Actions read, Commit statuses read, Issues read/write when issue intake is on
+#                            (Workflows read/write only if jobs may change workflow files). Such a token cannot read check runs, so the factory judges CI by
 #                            workflow runs and commit statuses: mark any other app's check as required.
 # The default GITHUB_TOKEN is not enough: CI on a pull request it opens waits for someone to approve it.
 # Spending is capped by unattended.max_usd and max_minutes in factory/config.json.
