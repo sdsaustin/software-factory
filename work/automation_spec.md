@@ -189,6 +189,8 @@ Deployment is **not** run by the factory or by any process that has Claude in it
 
 **Acceptance:** the changelog is reproducible from `board.json`; a failed verification produces no tag; no factory code path holds a deploy command.
 
+As built (2.10.0): the steps are `release prepare <version>`, `release deliver`, `release tag --confirmed` and `release abort`. The version is given by a person. Verification runs on the release commit itself, after `version_command`. Each job records the release it belongs to in `board.json`, and the changelog entry is rendered from that. In `pr` mode the tag is pushed to origin; in local mode it is not. Production in the template is commented out, because a GitHub environment with no required reviewers approves itself.
+
 ### FR-6: Parallel jobs
 
 `run.parallel_jobs` may be 1 to 4 (default 1). Today's code blocks this in three places, each needing a change:

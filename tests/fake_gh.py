@@ -103,6 +103,8 @@ elif cmd in (["pr", "view"], ["pr", "checks"], ["pr", "merge"]):
         if opt("--match-head-commit") != view(pr)["headRefOid"]:
             fail("GraphQL: Head branch was modified. Review and try the merge again.")
         merge(pr, plan.get("merge", "merge"))
+elif cmd == ["pr", "close"]:
+    find(args[2])["state"] = "CLOSED"
 elif cmd == ["issue", "list"]:
     print(json.dumps(plan.get("issues", [])))
 elif cmd == ["issue", "comment"]:

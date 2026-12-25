@@ -40,5 +40,9 @@
       "auto_ready": false
     },
     "sources": []
+  },
+  "release": {
+    "enabled": false,
+    "version_command": null
   }
 }

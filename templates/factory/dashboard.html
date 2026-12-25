@@ -475,6 +475,7 @@ async function showStatus(id){
     ["Worktree",ws.kind==="worktree"?(ws.path?`<code>${esc(ws.path)}</code>`:"removed after the job finished"):"the project checkout (before 2.2.0)"],
     ["Base commit",short(ws.base_commit)],
     ["Verified",ev.verified_commit?`${short(ev.verified_commit)} (${esc(ev.tested||"branch")}, ${esc(ev.verified_at||"")})`:(ev.head_commit?`not passing (last tried ${short(ev.head_commit)})`:"not yet")]];
+  if(j.release)rows.push(["Release",`${esc(j.release.version)} (${esc(j.release.date)})`]);
   if(ex.blocked)rows.push(["Blocked",`<b>${esc(ex.blocked)}</b>`]);
   if(ex.last_error&&ex.last_error!==ex.blocked)rows.push(["Last error",esc(ex.last_error)]);
   let evs=[];

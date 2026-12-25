@@ -211,6 +211,9 @@ th{background:var(--code)}
 <p>A source command prints lines such as <code>{"key": "requests-2.32", "title": "Update requests to 2.32", "body": "...", "severity": "critical"}</code>. <code>key</code> (letters, digits, <code>. _ -</code>) is what stops the same item arriving twice. Ideas: dependency updates, security scanner findings, flaky tests, production error groups, failed smoke tests. A <code>critical</code> item is picked first and notifies at once. Commands run with an empty <code>HOME</code>, so give them any token they need as an environment variable. <b>Remove personal data in the command</b>: what it prints is committed to your repository. Secrets that look like secrets are masked, which is no guarantee. A flaky-test job may fix the cause; it may not skip or weaken the test.</p>
 <p>For issues: the text is read once, when the issue is first seen (remove and re-apply the label to have it read again, before its job starts), and comments are never read. The issue gets short status comments written by the factory: queued when promoted, the link when a pull request opens, then parked or done. <b>Do not put the label in an issue template</b>: anyone who uses the template would be adding work to your factory.</p>
 
+<p><b>Releases (optional).</b> With <code>"release": {"enabled": true}</code> in <code>factory/config.json</code>, <code>/factory release 1.4.0</code> writes a <code>CHANGELOG.md</code> entry for the jobs finished since the last release, runs your tests on that exact commit, merges it (locally, or by pull request) and, only after your yes, creates the tag <code>v1.4.0</code>. <code>version_command</code> can update version numbers in your files; it gets the version in <code>FACTORY_VERSION</code>. In pull request delivery the tag is pushed; in local delivery push it yourself.</p>
+<p><b>The factory never deploys.</b> A template, <code>factory-deploy-staging.yml</code>, deploys a tag to staging with your own commands, smoke tests it and rolls back on failure; keep production behind a manual approval. To turn a failed staging deploy into work, add an intake source like this one (source commands get an empty <code>HOME</code>, so set <code>GH_TOKEN</code> in the environment):</p>
+<pre><code>{"name": "staging", "command": "gh run list --workflow factory-deploy-staging.yml --status failure --limit 5 --json databaseId,headBranch --jq '.[] | {key: \"deploy-\\(.databaseId)\", title: \"Staging deploy failed for \\(.headBranch)\", severity: \"critical\"} | tojson'"}</code></pre>
 <h2 id="commands">Commands</h2>
 <table>
   <tr><th>Command</th><th>Use it to</th></tr>
@@ -222,6 +225,7 @@ th{background:var(--code)}
   <tr><td><code>/factory plan &lt;vision&gt;</code></td><td>Plan a whole product from a vision: brief, architecture decisions, epics, ordered backlog. Run it with no argument to resume.</td></tr>
   <tr><td><code>/factory plan &lt;capability&gt;</code></td><td>Existing, documented product: plan one capability (feature brief, new decisions only, epics and backlog lines appended). Run it with no argument to resume.</td></tr>
   <tr><td><code>/factory run [--max-jobs N] [--until E2] [--budget minutes]</code></td><td>Autonomous outer loop: runs every ready backlog item, parks any job that needs a human (questions go to <code>factory/inbox.md</code>, shown in the dashboard), keeps working on independent items, and stops on a circuit breaker. <code>/factory run resume</code> continues after you answer the inbox.</td></tr>
+  <tr><td><code>/factory release [version]</code></td><td>Changelog, verification and, after your yes, a tag for the finished jobs (off until <code>release.enabled</code>)</td></tr>
   <tr><td><code>/factory intake</code></td><td>Collect issues and other outside work, then promote or dismiss each item (<code>/factory intake promote &lt;key&gt;</code>)</td></tr>
   <tr><td><code>/factory apply</code></td><td>Carry out the approve / rework / resume actions you queued by clicking on the dashboard</td></tr>
   <tr><td><code>/factory next</code></td><td>Run the first ready item in <code>factory/backlog.md</code> (unchecked, its <code>depends:</code> items done). It is ticked only when its job merges.</td></tr>
@@ -280,6 +284,7 @@ factory/
   factoryctl.py                    the state tool the orchestrator uses for every change
   events.jsonl                     history of every stage change: who, when, why
   intake.md  intake/               work collected from issues and your sources, and what was promoted
+  release.json                     the release in progress or last made
   config.json                      your settings (verification commands on or off, run stop rule)
   backlog.md                       queue for /factory next and /factory run (B-ids, [E] epics, depends:)
   inbox.md  inbox.json             parked jobs waiting for you (written by /factory run); inbox.json drives the dashboard buttons

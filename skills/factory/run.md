@@ -6,6 +6,8 @@ The OUTER loop: work through the whole backlog and involve the human only when r
 
 **Unattended** (`--unattended`, added by `factory/unattended.py`): nobody can answer. Never ask a question and never offer the grill or `run resume` at the end. `run resume` here needs no confirmation: the wrapper's lock is it, so no other runner is working. Everything that would need the human parks or goes in the inbox and the final report.
 
+A run never releases or tags, even when the backlog is done: that is `/factory release`, asked for by the human.
+
 **Intake** (when `config.json` `intake` turns any source on; see `intake.md`): run `factoryctl intake pull` first of all, before judging the backlog empty, because it may be what fills it. If it prints `REFUSED` or `CANNOT RUN`, report that and carry on without it. Run `factoryctl intake sync` after each job is recorded; at the end run it once more, then commit factory state (`factory: intake`), and in `pr` mode only then make the final `deliver --state`, so the record of what was said reaches other machines. Unattended, do none of this: the wrapper does it.
 
 **Start**: if there are pending dashboard actions (see `apply.md`), run Apply first. If `run.status` is `running` or `stopped` and the command is not `resume`, show it and ask. For `resume` of such a run, follow **Resume** below. Otherwise `factoryctl set 'run={"status":"running","started":"<now, UTC>","max_jobs":<flag or null>,"budget_minutes":<flag or null>,"until":<flag or null>,"jobs_done":0,"consecutive_failures":0,"stop_reason":null,"current":null}'`. Create `factory/inbox.md` with a `# Inbox` heading if missing.

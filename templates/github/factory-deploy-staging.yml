@@ -1,0 +1,47 @@
+# Deploys a release tag to staging. Copy to .github/workflows/factory-deploy-staging.yml.
+#
+# There is no Claude step here, and no factory token: the factory only makes the tag.
+# Fill in the three __...__ commands with your own. Until you do, the job fails without deploying.
+# Put the deploy credentials in the "staging" environment's secrets yourself and pass them as env to the steps.
+name: factory-deploy-staging
+on:
+  push:
+    tags: ["v*"]
+concurrency:
+  group: factory-deploy-staging
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  staging:
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 30
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0  # the rollback command may need earlier tags
+          persist-credentials: false
+      - name: Deploy
+        id: deploy
+        run: |
+          __DEPLOY_COMMAND__
+      - name: Smoke test
+        run: |
+          __SMOKE_COMMAND__
+      - name: Roll back
+        if: failure() && steps.deploy.outcome != 'skipped'
+        run: |
+          __ROLLBACK_COMMAND__
+
+  # Production stays a manual approval. Before you uncomment this, give the "production" environment
+  # required reviewers in the repository settings: an environment without them runs with no approval.
+  # production:
+  #   needs: staging
+  #   runs-on: ubuntu-latest
+  #   environment: production
+  #   steps:
+  #     - uses: actions/checkout@v5
+  #     - run: __PRODUCTION_DEPLOY_COMMAND__

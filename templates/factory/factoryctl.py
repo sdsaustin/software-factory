@@ -30,7 +30,7 @@ try:
 except ImportError:  # Windows: no lock; the factory runs one writer at a time there
     fcntl = None
 
-VERSION = "2.9.1"           # plugin version this copy shipped with
+VERSION = "2.10.0"           # plugin version this copy shipped with
 BOARD_VERSION = 2
 CONFIG_VERSION = 1
 
@@ -91,6 +91,7 @@ DEFAULT_CONFIG = {
     "intake": {"github_issues": {"enabled": False, "label": "factory", "auto_ready": False},
                "followups": {"enabled": False, "auto_ready": False},
                "sources": []},
+    "release": {"enabled": False, "version_command": None},
 }
 SOURCE_NAME = re.compile(r"^[a-z][a-z0-9_]{0,30}$")  # no hyphen: `<source>-<id>` splits one way only
 RESERVED_SOURCES = ("github", "followups")
@@ -432,6 +433,10 @@ def config_errors(cfg, root=None):
         ("unattended.max_minutes", lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 1,
          "must be an integer of at least 1"),
         ("unattended.notify_command", lambda v: v is None or (isinstance(v, str) and v.strip()),
+         "must be null or a command"),
+        ("release", lambda v: isinstance(v, dict), "must be an object"),
+        ("release.enabled", lambda v: isinstance(v, bool), "must be true or false"),
+        ("release.version_command", lambda v: v is None or (isinstance(v, str) and v.strip()),
          "must be null or a command"),
         ("intake", lambda v: isinstance(v, dict), "must be an object"),
         ("intake.github_issues", lambda v: isinstance(v, dict), "must be an object"),
@@ -2835,6 +2840,371 @@ def cmd_intake(fac, args):
     return 0
 
 
+# ---------------------------------------------------------------- release (FR-5)
+# The tag goes on what was verified: tests run on the release commit itself, and only factory state may differ
+# between that commit and the tagged one. Nothing here deploys; a tag is all a deploy pipeline gets.
+
+RELEASE_VERSION = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$")
+RELEASE_BRANCH = "factory/release-"
+CHANGELOG = "CHANGELOG.md"
+MARKDOWN = re.compile(r"([<>\[\]`*_|\\])")
+
+
+def release_record(fac):
+    path = fac.dir / "release.json"
+    return fac.read_json(path, "release.json") if path.exists() else None
+
+
+def save_release(fac, record):
+    write_atomic(fac.dir / "release.json", json.dumps(record, indent=2) + "\n")
+
+
+def changelog_section(board, version):
+    """The changelog entry for one version, from board.json alone."""
+    jobs = sorted((j for j in board["jobs"] if (j.get("release") or {}).get("version") == version), key=lambda j: j["id"])
+    if not jobs:
+        raise Refused(f"no job on the board belongs to release {version}")
+    lines = [f"## {version} - {jobs[0]['release']['date']}", ""]
+    for job in jobs:  # titles are plain text here: no markup, links or mentions
+        title = re.sub(r"([#@])(?=\w)", "\\1\u200b", clean(job["title"], 150).replace("\n", " "))
+        title = MARKDOWN.sub(r"\\\1", title)
+        lines.append(f"- {title} ({job['id']})")
+    return "\n".join(lines) + "\n"
+
+
+def insert_changelog(text, section):
+    if not text:
+        return "# Changelog\n\n" + section
+    at = re.search(r"^## ", text, re.M)
+    if not at:
+        return text.rstrip("\n") + "\n\n" + section
+    return text[:at.start()] + section + "\n" + text[at.start():]
+
+
+def tag_exists(fac, tag, remote):
+    if fac.git("rev-parse", "--verify", "--quiet", f"refs/tags/{tag}", check=False).returncode == 0:
+        return True
+    if not remote:
+        return False
+    r = fac.git("ls-remote", "--tags", "origin", f"refs/tags/{tag}", check=False)
+    if r.returncode != 0:
+        raise CannotRun(f"cannot list the tags on origin: {clean(r.stderr)}")
+    return bool(r.stdout.strip())
+
+
+def state_only(fac, since, until):
+    """The files outside factory state that differ between two commits."""
+    return [n for n in fac.git("diff", "--name-only", since, until).stdout.split("\n")
+            if n and not n.startswith(STATE_PATHS)]
+
+
+def release_checkout(fac, board):
+    default = board.get("default_branch")
+    if not default:
+        raise Refused("default_branch is not set on the board")
+    current = fac.git("symbolic-ref", "--short", "-q", "HEAD", check=False).stdout.strip()
+    if current != default:
+        raise Refused(f"the project checkout is on {current or 'a detached HEAD'}, not {default}: switch back first")
+    dirty = [ln[3:] for ln in fac.git("status", "--porcelain").stdout.splitlines()
+             if ln[3:] and not ln[3:].startswith(STATE_PATHS)]
+    if dirty:
+        raise Refused(f"uncommitted changes outside factory/, docs/, CLAUDE.md: {', '.join(dirty[:5])}")
+    return default
+
+
+def build_release_commit(fac, work, branch, base, version, board, command, timeout):
+    """A commit on `branch` holding the changelog entry and whatever version_command changed."""
+    tree = work / "wt"
+    fac.git("worktree", "add", "--quiet", "-b", branch, str(tree), base)
+    try:
+        log = tree / CHANGELOG
+        text = log.read_text(encoding="utf-8") if log.exists() else ""
+        if re.search(rf"^## {re.escape(version)}( |$)", text, re.M):
+            raise Refused(f"{CHANGELOG} already has an entry for {version}")
+        write_atomic(log, insert_changelog(text, changelog_section(board, version)))
+        if command:
+            home = work / "home"
+            home.mkdir()
+            env = {k: v for k, v in os.environ.items()
+                   if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")}
+            env.update(HOME=str(home), FACTORY_VERSION=version)
+            try:
+                r = subprocess.run(command, shell=True, cwd=tree, env=env, capture_output=True, text=True,
+                                   stdin=subprocess.DEVNULL, timeout=timeout)
+            except subprocess.TimeoutExpired:
+                raise CannotRun(f"version_command timed out after {timeout}s")
+            if r.returncode != 0:
+                raise CannotRun(f"version_command exited {r.returncode}: {clean(tail(r.stdout + r.stderr, 3))}")
+        fac.git("add", "-A", cwd=tree)
+        if fac.git("diff", "--cached", "--name-only", "--", "factory", cwd=tree).stdout.strip():
+            raise Refused("version_command changed factory/: it may not")
+        fac.git("commit", "--quiet", "-m", f"Release {version}", cwd=tree)
+        return fac.git("rev-parse", "HEAD", cwd=tree).stdout.strip()
+    finally:
+        fac.git("worktree", "remove", "--force", str(tree), check=False)
+
+
+def release_prepare(fac, cfg, args):
+    version = args.version or ""
+    if not RELEASE_VERSION.match(version):
+        raise Refused("pass the version as MAJOR.MINOR.PATCH, such as 1.4.0")
+    board = fac.load_board()
+    default = release_checkout(fac, board)
+    pr_mode = config_value(cfg, "delivery.mode") == "pr"
+    record = release_record(fac)
+    if record and record.get("status") != "tagged":
+        raise Refused(f"release {record['version']} is unfinished ({record['status']}): "
+                      f"`release deliver`, `release tag` or `release abort`")
+    not_during_a_run(board)
+    if pr_mode:
+        fetch_default(fac, default)
+        with fac.locked():
+            sync_default(fac, default)
+    tag, branch = f"v{version}", RELEASE_BRANCH + version
+    if tag_exists(fac, tag, pr_mode):
+        raise Refused(f"the tag {tag} already exists: choose another version")
+    if fac.rev(branch):
+        raise Refused(f"the branch {branch} already exists: delete it if it is left over")
+    unreleased = [j for j in board["jobs"] if j["stage"] == "done" and not j.get("release")]
+    if not unreleased:
+        raise Refused("nothing to release: every finished job is already in a release")
+    cmds = [("setup", c) for c in args.setup]
+    for label, values in (("test", args.test), ("lint", args.lint), ("build", args.build)):
+        if config_value(cfg, f"verification.run_{label}"):
+            cmds += [(label, c) for c in values]
+    if not any(label == "test" for label, _ in cmds) and config_value(cfg, "verification.run_test"):
+        raise Refused("pass the project's test command with --test (from CLAUDE.md, never from agent output)")
+    if all(label == "setup" for label, _ in cmds):
+        raise Refused("nothing to run: config.json turns every verification command off")
+    stamp = {"version": version, "date": datetime.now().date().isoformat()}
+    for job in unreleased:
+        job["release"] = stamp
+    # By pull request it starts from what is published: local state commits must not travel with it.
+    ref = f"origin/{default}" if pr_mode else default
+    base = fac.rev(ref)
+    work = Path(tempfile.mkdtemp(prefix="factory-release-"))
+    kept = False
+    try:
+        commit = build_release_commit(fac, work, branch, base, version, board,
+                                      config_value(cfg, "release.version_command"), args.timeout)
+        export = work / "export"
+        export.mkdir()
+        archive = subprocess.Popen(["git", "archive", "--format=tar", commit], cwd=fac.root, stdout=subprocess.PIPE)
+        untar = subprocess.run(["tar", "-x", "-C", str(export)], stdin=archive.stdout, capture_output=True)
+        archive.stdout.close()
+        if archive.wait() != 0 or untar.returncode != 0:
+            raise CannotRun(f"could not export {branch}")
+        results = run_commands(cmds, export, args.timeout)
+        failed = [r for r in results if r[2] != 0]
+        if failed:
+            label, command, code, out = failed[0]
+            raise Refused(f"verification failed, nothing was released: {label} `{command}` exit {code}\n{out}")
+        with fac.locked():
+            current = fac.load_board()
+            if fac.rev(ref) != base:
+                raise Refused(f"{default} moved while the release was being verified: run it again")
+            for job in current["jobs"]:
+                if job["id"] in {j["id"] for j in unreleased}:
+                    job["release"] = stamp
+            fac.save_board(current)
+            save_release(fac, {"version": version, "status": "prepared", "branch": branch, "base": base,
+                               "commit": commit})
+            fac.append_event({"kind": "release", "action": "prepared", "version": version, "commit": commit}, cfg)
+        kept = True
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+        if not kept and fac.rev(branch):
+            fac.git("branch", "--quiet", "-D", branch, check=False)
+    print(f"PREPARED {version} {commit}")
+    print(changelog_section(board, version).rstrip())
+    return 0
+
+
+def not_during_a_run(board):
+    if (board.get("run") or {}).get("status") == "running":
+        raise Refused("a run is active: release after it ends")
+
+
+def _release_step(fac, cfg, record):
+    """One step of getting the release commit onto the default branch: "tag", "wait" or "stop: why"."""
+    board = fac.load_board()
+    default = release_checkout(fac, board)
+    version, branch, commit = record["version"], record["branch"], record["commit"]
+    pr_mode = config_value(cfg, "delivery.mode") == "pr"
+
+    def merged():
+        tip = fac.rev(f"origin/{default}" if pr_mode else default)  # the tag is only ever put on this
+        other = state_only(fac, commit, tip)
+        if other:
+            return f"stop: {default} holds more than the verified release ({', '.join(other[:5])}); " \
+                   f"`release abort` and release a new version"
+        with fac.locked():
+            save_release(fac, dict(record, status="merged", merged=tip))
+            fac.append_event({"kind": "release", "action": "merged", "version": version, "commit": tip}, cfg)
+        return "tag"
+
+    def moved(tip):
+        other = state_only(fac, record["base"], tip)
+        return other and f"stop: {default} gained code since the release was verified ({', '.join(other[:5])}); " \
+                         f"`release abort` and prepare it again"
+
+    if not pr_mode:
+        if fac.git("merge-base", "--is-ancestor", commit, default, check=False).returncode != 0:
+            why = moved(fac.rev(default))
+            if why:
+                return why
+            with fac.locked():
+                r = fac.git("merge", "--no-ff", "--no-edit", "--quiet", branch, check=False)
+                if r.returncode != 0:
+                    fac.git("merge", "--abort", check=False)
+                    return f"stop: cannot merge {branch}: {clean(r.stderr or r.stdout)}"
+        return merged()
+
+    fetch_default(fac, default)
+    pr = gh_pr(fac, str(record["pr"])) if record.get("pr") else open_or_merged_pr(fac, branch, commit)
+    if pr and pr["state"] == "MERGED":
+        if pr["headRefOid"] != commit:
+            return f"stop: {pr['url']} was merged at a commit that was not verified"
+        with fac.locked():
+            sync_default(fac, default)
+        return merged()
+    if pr and pr["state"] != "OPEN":
+        return f"stop: {pr['url']} was closed without merging"
+    why = moved(fac.rev(f"origin/{default}"))
+    if why:
+        return why
+    if not pr or pr["headRefOid"] != commit or not record.get("pr"):
+        push = fac.git("push", "--quiet", "origin", f"{commit}:refs/heads/{branch}", check=False)
+        if push.returncode != 0:
+            return f"stop: push of {branch} was refused: {clean(push.stderr, 160)}"
+        if not pr:
+            gh(fac, "pr", "create", "--head", branch, "--base", default, "--title", f"factory: release {version}",
+               "--body", f"Release {version}. Verified commit: `{commit}`. See {CHANGELOG}.")
+            pr = open_or_merged_pr(fac, branch, commit)
+            if not pr:
+                raise CannotRun("the pull request was created but gh does not list it yet; run it again")
+        with fac.locked():
+            save_release(fac, dict(record, pr=pr["number"], pushed_at=now()))
+        return "wait"
+    age = (datetime.now(timezone.utc) - datetime.fromisoformat(record["pushed_at"])).total_seconds()
+    state, failed = ci_state(fac, pr["number"])
+    if state in ("none", "pass") and age < config_value(cfg, "delivery.check_grace_seconds"):
+        return "wait"
+    if state == "none" and not config_value(cfg, "delivery.require_checks"):
+        state = "pass"
+    if state == "pending" and age <= 60 * config_value(cfg, "delivery.ci_timeout_minutes"):
+        return "wait"
+    if state != "pass":
+        names = ", ".join(clean(c.get("name"), 60) for c in failed[:5])
+        return f"stop: checks on {pr['url']} {'failed: ' + names if failed else 'did not pass'}"
+    merge = gh(fac, "pr", "merge", str(pr["number"]), "--merge", "--match-head-commit", commit, check=False)
+    if merge.returncode != 0:
+        return f"stop: GitHub refused to merge {pr['url']}: {clean(merge.stderr or merge.stdout, 160)}"
+    fetch_default(fac, default)
+    with fac.locked():
+        sync_default(fac, default)
+    fac.git("push", "--quiet", "origin", "--delete", branch, check=False)  # our own branch, now merged
+    return merged()
+
+
+def release_deliver(fac, cfg, args):
+    deadline = time.monotonic() + max(0, min(args.wait, 540))
+    while True:
+        record = release_record(fac)
+        if not record or record["status"] == "tagged":
+            raise Refused("no release is in progress: `release prepare <version>` first")
+        not_during_a_run(fac.load_board())
+        nxt = "tag" if record["status"] == "merged" else _release_step(fac, cfg, record)
+        left = deadline - time.monotonic()
+        if nxt != "wait" or left <= 0:
+            print(f"NEXT: {nxt}")
+            return 0
+        time.sleep(min(10, left))
+
+
+def release_tag(fac, cfg, args):
+    record = release_record(fac)
+    if not record or record["status"] != "merged":
+        raise Refused("there is no merged release to tag" + (f" ({record['status']})" if record else ""))
+    not_during_a_run(fac.load_board())
+    if not args.confirmed:
+        raise Refused("ask the human first, then pass --confirmed: a tag is never made without their yes")
+    version, target = record["version"], record["merged"]
+    tag, pr_mode = f"v{version}", config_value(cfg, "delivery.mode") == "pr"
+    if state_only(fac, record["commit"], target):
+        raise Refused("release.json names a commit that differs from the verified one; nothing was tagged")
+    existing = fac.rev(f"refs/tags/{tag}")
+    if existing and existing != target:
+        raise Refused(f"the tag {tag} already exists on another commit: it is never moved")
+    if not existing:
+        fac.git("tag", "-a", tag, "-m", f"Release {version}", target)
+    if pr_mode:
+        push = fac.git("push", "--quiet", "origin", f"refs/tags/{tag}", check=False)
+        if push.returncode != 0:
+            raise CannotRun(f"{tag} is made here but origin refused it (run this again): {clean(push.stderr, 160)}")
+    with fac.locked():
+        save_release(fac, dict(record, status="tagged"))
+        fac.git("branch", "--quiet", "-D", record["branch"], check=False)
+        fac.append_event({"kind": "release", "action": "tagged", "version": version, "commit": target}, cfg)
+    print(f"TAGGED {tag} {target}" + (" and pushed to origin" if pr_mode else " (not pushed)"))
+    return 0
+
+
+def release_abort(fac, cfg):
+    record = release_record(fac)
+    if not record or record["status"] == "tagged":
+        raise Refused("no release is in progress")
+    version, branch = record["version"], record["branch"]
+    if fac.rev(f"refs/tags/v{version}"):
+        raise Refused(f"v{version} is already made: run `release tag` again to finish it")
+    pr_mode = config_value(cfg, "delivery.mode") == "pr"
+    default = fac.load_board().get("default_branch")
+    pr = None
+    if pr_mode:
+        fetch_default(fac, default)
+        pr = gh_pr(fac, str(record["pr"])) if record.get("pr") else open_or_merged_pr(fac, branch, record["commit"])
+        if pr and pr["state"] == "OPEN":
+            gh(fac, "pr", "close", str(pr["number"]))
+        fac.git("push", "--quiet", "origin", "--delete", branch, check=False)  # our own branch
+    landed = record["status"] == "merged" or (pr and pr["state"] == "MERGED") or fac.git(
+        "merge-base", "--is-ancestor", record["commit"], default, check=False).returncode == 0
+    with fac.locked():
+        board = fac.load_board()
+        for job in board["jobs"]:  # no tag was made, so these jobs are still to be released
+            if (job.get("release") or {}).get("version") == version:
+                del job["release"]
+        fac.save_board(board)
+        fac.git("branch", "--quiet", "-D", branch, check=False)
+        (fac.dir / "release.json").unlink()
+        fac.append_event({"kind": "release", "action": "aborted", "version": version}, cfg)
+    print(f"aborted release {version}" + (f" (its {CHANGELOG} entry stays on {default}: remove it if you want)"
+                                          if landed else ""))
+    return 0
+
+
+def cmd_release(fac, args):
+    cfg = fac.load_config()
+    if args.action == "status":
+        record = release_record(fac)
+        board = fac.load_board()
+        waiting = [j["id"] for j in board["jobs"] if j["stage"] == "done" and not j.get("release")]
+        print(f"release {record['version']}: {record['status']}" if record else "no release yet")
+        print(f"unreleased jobs: {', '.join(waiting) or 'none'}")
+        return 0
+    if args.action == "changelog":
+        print(changelog_section(fac.load_board(), args.version or "").rstrip())
+        return 0
+    if not config_value(cfg, "release.enabled"):
+        raise Refused("releases are off: set release.enabled in factory/config.json")
+    if args.action == "prepare":
+        return release_prepare(fac, cfg, args)
+    if args.action == "deliver":
+        return release_deliver(fac, cfg, args)
+    if args.action == "tag":
+        return release_tag(fac, cfg, args)
+    return release_abort(fac, cfg)
+
+
 def migrate_config(cfg):
     changes = []
 
@@ -3019,7 +3389,7 @@ def cmd_doctor(fac, args):
                 add("WARN", f"{j['id']} is mid-loop in {j['stage']} with no run active",
                     f"if no session is working on it: /software-factory:factory recover {j['id']}")
         for b in sorted(branches):
-            if b.split("/", 1)[1] not in jobs:
+            if b.split("/", 1)[1] not in jobs and not b.startswith(RELEASE_BRANCH):
                 add("WARN", f"branch {b} has no job on the board", f"inspect it; delete it yourself if unwanted")
         try:
             cfg = fac.load_config()
@@ -3074,6 +3444,14 @@ def cmd_doctor(fac, args):
         pending = [a for a in queued if isinstance(a, dict) and a.get("id") not in applied]
         if pending:
             add("WARN", f"{len(pending)} dashboard action(s) pending", "/software-factory:factory apply")
+        try:
+            record = release_record(fac)
+        except Refused as e:
+            record = None
+            add("FAIL", str(e), "restore factory/release.json from git")
+        if record and record.get("status") != "tagged":
+            add("WARN", f"release {record.get('version')} is unfinished ({record.get('status')})",
+                "/software-factory:factory release")
         if has_domain(fac):
             for level, what, fix in domain_health(fac):
                 add(level, what, fix)
@@ -3152,6 +3530,14 @@ def main(argv=None):
     p.add_argument("--state", action="store_true", help="publish the factory's state commits instead of a job")
     p.add_argument("--wait", type=int, default=0, help="keep checking for up to this many seconds (max 540)")
     sub.add_parser("restore", help="bring back in-flight job branches and worktrees this machine does not have")
+    p = sub.add_parser("release", help="changelog, verification, delivery and tag for the finished jobs")
+    p.add_argument("action", choices=["status", "prepare", "deliver", "tag", "abort", "changelog"])
+    p.add_argument("version", nargs="?")
+    for flag in ("--test", "--lint", "--build", "--setup"):
+        p.add_argument(flag, action="append", default=[])
+    p.add_argument("--timeout", type=int, default=1800, help="seconds per command")
+    p.add_argument("--wait", type=int, default=0, help="deliver: keep checking for up to this many seconds (max 540)")
+    p.add_argument("--confirmed", action="store_true", help="tag: the human said yes")
     p = sub.add_parser("intake", help="bring issues, source commands and follow-ups into the backlog")
     p.add_argument("action", choices=["pull", "promote", "dismiss", "list", "sync"])
     p.add_argument("key", nargs="?")
