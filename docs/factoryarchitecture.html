@@ -73,6 +73,11 @@ svg .h{font-weight:600;font-size:12.5px}
   <a class="sub" href="#f-grill">grill and brainstorm</a>
   <a class="sub" href="#f-run">run (autonomous)</a>
   <a class="sub" href="#f-apply">apply and dashboard actions</a>
+  <a class="sub" href="#f-pr">pull request delivery</a>
+  <a class="sub" href="#f-unattended">unattended runs</a>
+  <a class="sub" href="#f-intake">intake</a>
+  <a class="sub" href="#f-release">release</a>
+  <a class="sub" href="#f-parallel">parallel jobs</a>
   <a href="#git">9 Git and state policy</a>
   <a href="#invariants">10 Invariants</a>
   <a href="#config">11 Tunables</a>
@@ -86,11 +91,11 @@ svg .h{font-weight:600;font-size:12.5px}
 <main>
 <header>
   <h1>Factory Architecture</h1>
-  <p class="lead">Maintainer's reference for the <code>software-factory</code> Claude Code plugin (v1.8.x): what each part is, what it reads and writes, and how the parts collaborate. For how to use the factory, see <a href="userguide.html">the user guide</a> (also copied to <code>factory/userguide.html</code> when a project is initialized).</p>
+  <p class="lead">Maintainer's reference for the <code>software-factory</code> Claude Code plugin (v3.0.x): what each part is, what it reads and writes, and how the parts collaborate. For how to use the factory, see <a href="userguide.html">the user guide</a> (also copied to <code>factory/userguide.html</code> when a project is initialized).</p>
 </header>
 
 <h2 id="overview">1. Overview</h2>
-<p>The factory is a <b>prompt-defined multi-agent system</b>. There is no daemon and almost no application code in the plugin: everything is markdown instructions (skills and agents), a few templates (including the optional stdlib-only dashboard server <code>server.py</code>), and two JSON manifests. Claude Code is the runtime. One <b>orchestrator</b> skill runs in the user's main session and spawns <b>subagents</b> that each do one job and write one file. State between steps lives in plain files in the user's project, so any step can be inspected, edited or re-run by a human.</p>
+<p>The factory is a <b>prompt-defined multi-agent system</b>. There is no daemon. The plugin is markdown instructions (skills and agents), two JSON manifests and a few templates, of which three are stdlib-only Python copied into the project: the state tool <code>factoryctl.py</code> (where the rules that must not depend on a model live), the dashboard server <code>server.py</code> and the runner <code>unattended.py</code>. Claude Code is the runtime. One <b>orchestrator</b> skill runs in the user's main session and spawns <b>subagents</b> that each do one job and write one file. State between steps lives in plain files in the user's project, so any step can be inspected, edited or re-run by a human.</p>
 <div class="grid2">
 <div class="callout"><b>Two audiences</b><br>Users run slash commands in their project. Maintainers (you) edit the plugin repo. Behavior changes by editing prompts, so most "bugs" are prompt bugs and are fixed in <code>skills/*/SKILL.md</code> or <code>agents/*.md</code>.</div>
 <div class="callout warn"><b>Key caveat</b><br>Since 2.0.0 the board is written only through <code>factory/factoryctl.py</code>, which enforces its schema, the allowed stage moves and commit-bound verification in code. Since 2.1.0 each agent's writes are also checked when it returns (<code>factoryctl scope-check</code>), so a write outside its files stops the job; it is detected afterwards, not prevented by permissions while the agent runs. See <a href="#limits">Known limitations</a>.</div>
@@ -119,18 +124,20 @@ svg .h{font-weight:600;font-size:12.5px}
 │  └─ marketplace.json     single-plugin marketplace so the repo is installable (source "./")
 ├─ skills/
 │  ├─ factory/SKILL.md     ORCHESTRATOR core: state tool, write scope, preflight, job loop
-│  │  run.md  inbox-format.md  apply.md  plan.md  commands.md  merge.md  deliver.md  collect-followups.md   read on demand
+│  │  run.md  inbox-format.md  apply.md  plan.md  commands.md  merge.md  deliver.md  collect-followups.md
+│  │  parallel.md  intake.md  release.md   read on demand
 │  ├─ init/SKILL.md        project initializer (user-invoked only)
 │  ├─ grill/SKILL.md       decision interviewer (adapted from mattpocock/skills)
 │  └─ brainstorm/SKILL.md  divergent facilitator + MoSCoW narrowing (condensed from BMAD)
-├─ agents/                 one markdown file per subagent role (10)
+├─ agents/                 one markdown file per subagent role (11)
 │  ├─ planner.md  spec-writer.md  builder.md
 │  ├─ reviewer-security.md  reviewer-ux.md  reviewer-ui.md  reviewer-code.md  reviewer-architecture.md
 │  └─ triager.md  approver.md  retro.md
 ├─ templates/              copied into user projects by init
 │  ├─ project-context.md   block appended to CLAUDE.md (marker: software-factory:project-context)
-│  └─ factory/             board.json  backlog.md  learnings.md  config.json  events.jsonl  factoryctl.py
-│                          dashboard.html  server.py  userguide.html
+│  ├─ factory/             board.json  backlog.md  learnings.md  config.json  events.jsonl  factoryctl.py
+│  │                       unattended.py  dashboard.html  server.py  userguide.html
+│  └─ github/              factory-run.yml  factory-deploy-staging.yml (copied only on request)
 ├─ docs/
 │  ├─ factoryarchitecture.html   this document
 │  ├─ userguide.html             how to use the factory (skills, scenarios)
@@ -183,7 +190,7 @@ svg .h{font-weight:600;font-size:12.5px}
   <!-- agents -->
   <rect class="box" x="500" y="20" width="270" height="520" rx="12" style="fill:var(--c5)"/><text class="h" x="635" y="42" text-anchor="middle">Subagents (agents/*.md)</text>
   <g>
-    <rect class="box" x="520" y="58" width="230" height="40" rx="7" style="fill:var(--card)"/><text x="635" y="76" text-anchor="middle" class="h">planner (fable)</text><text class="t2" x="635" y="90" text-anchor="middle">PASS 1 · 2 · 3 · DOC</text>
+    <rect class="box" x="520" y="58" width="230" height="40" rx="7" style="fill:var(--card)"/><text x="635" y="76" text-anchor="middle" class="h">planner (fable)</text><text class="t2" x="635" y="90" text-anchor="middle">PASS 1 · 2A · 2 · 3 · DOC</text>
     <rect class="box" x="520" y="106" width="230" height="40" rx="7" style="fill:var(--card)"/><text x="635" y="124" text-anchor="middle" class="h">spec-writer (opus)</text><text class="t2" x="635" y="138" text-anchor="middle">spec.md</text>
     <rect class="box" x="520" y="154" width="230" height="40" rx="7" style="fill:var(--card)"/><text x="635" y="172" text-anchor="middle" class="h">builder-&lt;id&gt; (opus)</text><text class="t2" x="635" y="186" text-anchor="middle">code on factory/&lt;id&gt; + build.md</text>
     <rect class="box" x="520" y="202" width="230" height="100" rx="7" style="fill:var(--card)"/><text x="635" y="220" text-anchor="middle" class="h">4 to 5 reviewers (parallel)</text><text class="t2" x="635" y="238" text-anchor="middle">security (opus)</text><text class="t2" x="635" y="252" text-anchor="middle">ux · ui · code (sonnet)</text><text class="t2" x="635" y="270" text-anchor="middle">each writes round-N/&lt;name&gt;.md</text><text class="t2" x="635" y="286" text-anchor="middle">quick: security + code (+ architecture if triggered)</text>
@@ -216,7 +223,7 @@ svg .h{font-weight:600;font-size:12.5px}
 <h3 id="skills">6.1 Skills</h3>
 <table>
 <tr><th>Skill</th><th>File</th><th>Invocation</th><th>Responsibility</th></tr>
-<tr><td><b>factory</b></td><td><code>skills/factory/SKILL.md</code></td><td><code>/software-factory:factory &lt;args&gt;</code></td><td>Orchestrator. SKILL.md holds what every command needs: Plugin notes · Commands · Command files · board.json · State tool (with Write scope) · Preflight · Loop · approve/rework/recover/cancel/retro · Rules. Command-specific text lives beside it and is read only when that command runs (progressive disclosure): <code>run.md</code> (outer loop, Stop, final report), <code>inbox-format.md</code> (inbox entries, also read when a job parks), <code>apply.md</code>, <code>plan.md</code> (product and feature plans, plan gate check, document). A contract test keeps <code>SKILL.md</code> under 45 KB</td></tr>
+<tr><td><b>factory</b></td><td><code>skills/factory/SKILL.md</code></td><td><code>/software-factory:factory &lt;args&gt;</code></td><td>Orchestrator. SKILL.md holds what every command needs: Plugin notes · Commands · Command files · board.json · State tool (with Write scope) · Preflight · Loop · Rules. Command-specific text lives beside it and is read only when that command runs (progressive disclosure): <code>run.md</code> (outer loop, Stop, final report), <code>inbox-format.md</code> (inbox entries, also read when a job parks), <code>apply.md</code>, <code>plan.md</code> (product and feature plans, plan gate check, document), <code>commands.md</code> (approve, rework, recover, cancel, retro), <code>merge.md</code>, <code>deliver.md</code> (pull requests), <code>collect-followups.md</code>, <code>parallel.md</code>, <code>intake.md</code>, <code>release.md</code>. A contract test keeps <code>SKILL.md</code> under 45 KB</td></tr>
 <tr><td><b>init</b></td><td><code>skills/init/SKILL.md</code></td><td><code>/software-factory:init</code> (<code>disable-model-invocation: true</code>)</td><td>Detect/record default branch, create <code>factory/</code> from templates (no overwrite), append project-context block to <code>CLAUDE.md</code> (marker-guarded), ensure <code>.DS_Store</code> in <code>.gitignore</code>, detect test/lint/build for existing code, ask (once, consent required) whether to add the merge rule <code>Bash(git merge --no-ff factory/*)</code> to <code>.claude/settings.local.json</code>, recommend next step, offer commit. On a project that already has <code>factory/board.json</code>: the upgrade (§8.1.1).</td></tr>
 <tr><td><b>grill</b></td><td><code>skills/grill/SKILL.md</code></td><td><code>/software-factory:grill [topic]</code> or via Skill tool</td><td>Design-tree interview in rounds. <code>[recommend]</code> vs <code>[open]</code> question tags. Append-only decision log, mirror-then-connect wrap-up, intent doc (updates an existing brainstorm <code>intent.md</code>, tagging changed lines with D-numbers), headless mode (assumed answers, <code>partial</code> when OPEN remain).</td></tr>
 <tr><td><b>brainstorm</b></td><td><code>skills/brainstorm/SKILL.md</code></td><td><code>/software-factory:brainstorm [topic]</code> or via Skill tool</td><td>Facilitator-style divergence (no ideas supplied by the coach), 3–4 techniques, separate convergence phase (MoSCoW default), log + <code>docs/intent.md</code>.</td></tr>
@@ -241,13 +248,15 @@ svg .h{font-weight:600;font-size:12.5px}
 <table>
 <tr><th>Template</th><th>Becomes</th><th>Notes</th></tr>
 <tr><td><code>templates/factory/board.json</code></td><td><code>factory/board.json</code></td><td><code>{"version":2,"plugin_version":null,"default_branch":null,"jobs":[],"retro":…,"run":null}</code>; <code>init</code> fills <code>default_branch</code> and <code>plugin_version</code> through <code>factoryctl set</code>.</td></tr>
-<tr><td><code>templates/factory/factoryctl.py</code></td><td><code>factory/factoryctl.py</code></td><td>The state tool (stdlib only; plugin-owned, refreshed on upgrade). The only code path that writes <code>board.json</code>: schema and config validation, the stage transition table and its gates, <code>verify</code> (runs the commands on the exact branch head or merge result, writes <code>verify.md</code>/<code>branch.diff</code>, records <code>evidence</code>), <code>round</code> (records verdicts, writes the clean-round <code>triage.md</code>), <code>ready</code>, <code>event</code>, <code>migrate</code>, and the read-only <code>check</code>, <code>status</code>, <code>doctor</code>. Exit codes: 0 ok, 1 refused or FAIL, 3 could not run, 4 merge conflict. Its <code>VERSION</code> must equal the plugin version (a contract test checks it).</td></tr>
-<tr><td><code>templates/factory/config.json</code></td><td><code>factory/config.json</code></td><td>Project settings, user-owned: <code>workspace</code> (reserved for job worktrees), <code>run.parallel_jobs</code> (must be 1), <code>run.max_consecutive_failures</code>, <code>verification.run_test|run_lint|run_build</code>, <code>audit.events</code>. Unknown fields are kept; secret-looking keys are refused; upgrades add missing fields only.</td></tr>
+<tr><td><code>templates/factory/factoryctl.py</code></td><td><code>factory/factoryctl.py</code></td><td>The state tool (stdlib only; plugin-owned, refreshed on upgrade). The only code path that writes <code>board.json</code>: schema and config validation, the stage transition table and its gates, <code>verify</code> (runs the commands on the exact branch head or merge result, writes <code>verify.md</code>/<code>branch.diff</code>, records <code>evidence</code>), <code>round</code> (records verdicts, writes the clean-round <code>triage.md</code>), <code>ready</code>, <code>event</code>, <code>migrate</code>, <code>snapshot</code>/<code>scope-check</code>, <code>worktree</code>, <code>recover</code>, <code>cancel</code>, <code>plan-check</code>, <code>deliver</code>, <code>restore</code>, <code>intake</code>, <code>release</code>, <code>refresh</code> and <code>record</code> (parallel runs), and the read-only <code>check</code>, <code>status</code>, <code>followups</code>, <code>fresh</code>, <code>doctor</code>. Exit codes: 0 ok, 1 refused or FAIL, 3 could not run, 4 merge conflict. Its <code>VERSION</code> must equal the plugin version (a contract test checks it).</td></tr>
+<tr><td><code>templates/factory/config.json</code></td><td><code>factory/config.json</code></td><td>Project settings, user-owned: <code>workspace</code> (job worktrees), <code>run.parallel_jobs</code> (1 to 4) and <code>max_consecutive_failures</code>, <code>verification</code>, <code>audit.events</code>, <code>delivery</code>, <code>unattended</code>, <code>intake</code>, <code>release</code>. Unknown fields are kept; secret-looking keys are refused; upgrades add missing fields only.</td></tr>
 <tr><td><code>templates/factory/events.jsonl</code></td><td><code>factory/events.jsonl</code></td><td>Empty at init. Append-only audit log written by <code>factoryctl</code>: one JSON object per line (<code>created</code>, <code>transition</code>, <code>verify</code>, <code>scope</code>, failures, <code>migrate</code>), UTC timestamps, one-line sanitized reasons. Committed with the rest of <code>factory/</code>.</td></tr>
 <tr><td><code>templates/factory/backlog.md</code></td><td><code>factory/backlog.md</code></td><td>Queue; lines <code>- [ ] B1 [E1] text (depends: B0)</code>. <code>B&lt;n&gt;</code> ids and <code>depends:</code> are written by the planner; <code>/factory next</code> and <code>run</code> pick the first <b>ready</b> item.</td></tr>
 <tr><td><code>templates/factory/learnings.md</code></td><td><code>factory/learnings.md</code></td><td>Append-only lessons; read by all agents.</td></tr>
 <tr><td><code>templates/factory/dashboard.html</code></td><td><code>factory/dashboard.html</code></td><td>Self-contained board (with a built-in Markdown viewer for job files). Columns = stages; chips from <code>reviews</code>; click-through to job files; polls every 3 s. Also renders the run banner, the <b>Needs you</b> inbox with clickable options, the backlog queue (ready/blocked/parked) and epic progress and planning progress, and queues human actions through <code>server.py</code> (falls back to copy-the-command when the server or token is missing). Each job opens on a <b>status</b> tab (stage, attempt, worktree and base commit, verified commit and how it was tested, any scope block, and the job's history from <code>events.jsonl</code>); a <b>Health</b> panel runs <code>factoryctl doctor</code> through the server. Does <b>not</b> show <code>document</code> state.</td></tr>
 <tr><td><code>templates/factory/server.py</code></td><td><code>factory/server.py</code></td><td>Stdlib-only local server (127.0.0.1). Serves <code>factory/</code> and accepts one write, <code>POST /api/action</code>, which appends a validated action to <code>actions.jsonl</code>. Never touches <code>board.json</code>. <code>GET /api/doctor</code> runs <code>factoryctl.py doctor</code> (read-only, fixed arguments, nothing from the request; cached 10 s, 30 s timeout). See §8.8.</td></tr>
+<tr><td><code>templates/factory/unattended.py</code></td><td><code>factory/unattended.py</code></td><td>The unattended runner (§8.10): takes a lock, starts <code>claude -p</code> for one run, judges the result by the board, saves and notifies. Exit codes: 0 finished, 1 did not finish, 2 not started.</td></tr>
+<tr><td><code>templates/github/*.yml</code></td><td><code>.github/workflows/</code></td><td><code>factory-run.yml</code> (scheduled unattended run on a runner, plugin pinned to a tag) and <code>factory-deploy-staging.yml</code> (deploys a <code>v*</code> tag with the project's own commands). Copied only when the human asks.</td></tr>
 <tr><td><code>templates/factory/userguide.html</code></td><td><code>factory/userguide.html</code></td><td>Shorter end-user guide: the four skills, workflows A (idea) and B (existing code), commands, files.</td></tr>
 <tr><td><code>templates/project-context.md</code></td><td>appended to <code>CLAUDE.md</code></td><td>Contains marker <code>software-factory:project-context</code>; sections Policy · Running the project · Non-default conventions · Observed pitfalls · Software factory.</td></tr>
 </table>
@@ -313,6 +322,9 @@ factory/
 <tr><td><code>spec.md</code> <code>build.md</code> <code>decision.md</code> <code>round-N/*</code></td><td>the one agent named for it</td><td>orchestrator appends the human rework note to <code>build.md</code>, and <code>## Human amendments</code> to <code>spec.md</code></td></tr>
 <tr><td>product code and tests</td><td>builder, on <code>factory/&lt;id&gt;</code> only</td><td>no one else</td></tr>
 <tr><td>default branch</td><td>orchestrator (merge, state commit)</td><td>agents never</td></tr>
+<tr><td><code>intake.md</code> <code>intake/</code> <code>release.json</code></td><td>only <code>factoryctl</code></td><td>item text is data for the spec-writer</td></tr>
+<tr><td><code>CHANGELOG.md</code></td><td><code>factoryctl release</code></td><td>one entry per release</td></tr>
+<tr><td><code>.git/factory-record.json</code></td><td><code>factoryctl</code> (parallel runs)</td><td>what it and passed scope checks wrote</td></tr>
 </table>
 <h3 id="protocol">7.3 First-line protocols</h3>
 <table>
@@ -332,7 +344,8 @@ factory/
   "features": [{"slug":"team-invites","title":"…","planned":"2026-10-17","epics":["E9"],"items":["B31","B32"]}],  // optional; finished feature plans
   "document": "running|awaiting-approval|done",                                                          // optional
   "run": {"status":"running|stopped|done","started":"…","max_jobs":null,"budget_minutes":null,"until":null,
-          "jobs_done":0,"consecutive_failures":0,"stop_reason":null,"current":"&lt;id&gt;|null"},        // null until /factory run
+          "jobs_done":0,"consecutive_failures":0,"stop_reason":null,"current":"&lt;id&gt;|null",
+          "active":["B3","B4"]},                  // the jobs of the current wave (parallel); run is null until /factory run
   "jobs": [{
     "id": "001-health-endpoint", "title": "…",
     "track": "quick|full|null",               // null until the spec exists
@@ -348,6 +361,9 @@ factory/
     "item": "B3",                              // backlog id; set when the job starts from the backlog
     "parked_reason": "string|null",            // "&lt;REASON&gt;: …" while in needs-human; set and cleared by transitions
     "assumptions": 0,                          // count of A&lt;n&gt; lines in the spec
+    "refreshes": 1,                            // times refreshed after other work landed (parallel); optional
+    "delivery": {"pr": 17, "ci": "pending", "ci_fixes": 0, "…": "…"}, // pull request delivery; optional
+    "release": {"version": "1.4.0", "date": "2026-12-24"}, // set when a release includes the job; optional
     "criteria": {"hash": "…", "amendments": 0}, // set by factoryctl on entering build from spec or needs-human
     "workspace": {"kind": "legacy-checkout|worktree", "path": null, "base_commit": null, "created_at": null},
     "execution": {"attempt": 1, "started_at": "…", "completed_at": null, "last_error": null},
@@ -374,7 +390,7 @@ factory/
 
 <h3 id="actionfiles">7.6 inbox.json and the action queue</h3>
 <pre><code>// factory/inbox.json  (orchestrator rewrites the whole file)
-{"entries":[{"job":"003-report","reason":"DECISION|ESCALATE|SIGN-OFF|VERIFY FAIL|MERGE BLOCKED|NO TEST COMMAND|NEEDS PR|AGENT FAILURE",
+{"entries":[{"job":"003-report","reason":"DECISION|ESCALATE|SIGN-OFF|VERIFY FAIL|MERGE BLOCKED|NO TEST COMMAND|NEEDS PR|AGENT FAILURE|SCOPE VIOLATION|CI FAIL",
   "conflicts":[],"blocks":["B6"],"why":"1-3 sentences",
   "questions":[{"id":1,"text":"…","options":[
      {"key":"a","label":"…","recommended":true,"then":"approve"},
@@ -382,7 +398,7 @@ factory/
   "actions":[{"type":"approve|rework|signoff","label":"…","recommended":false}]}]}
 
 // factory/actions.jsonl  (server.py appends one JSON object per line; never rewritten)
-{"id":"hex","at":"ISO-8601 UTC","type":"approve|rework|resume|signoff","job":"003-report|null",
+{"id":"hex","at":"ISO-8601 UTC","type":"approve|rework|resume|signoff|promote","job":"003-report|null",  // a promote action has job null and "key": "&lt;intake key&gt;"
  "answers":{"1":"a"},"note":"human text, control chars stripped, ≤ 4000 chars"}
 
 // factory/actions-applied.json  (orchestrator rewrites the whole file)
@@ -393,7 +409,7 @@ factory/
 <h3 id="f-init">8.1 init</h3>
 <ol>
 <li>Git: if not a repo, <code>git init -b main</code>. Else detect default branch (<code>origin/HEAD</code>, else current). Never rename.</li>
-<li>Create <code>factory/</code>, <code>factory/jobs/.gitkeep</code>; copy the nine templates if absent; record <code>default_branch</code> and <code>plugin_version</code> with <code>factoryctl set</code>.</li>
+<li>Create <code>factory/</code>, <code>factory/jobs/.gitkeep</code>; copy the ten templates if absent; record <code>default_branch</code> and <code>plugin_version</code> with <code>factoryctl set</code>.</li>
 <li>Append project-context block to <code>CLAUDE.md</code> unless marker present.</li>
 <li>Ensure <code>.gitignore</code> has <code>.DS_Store</code>.</li>
 <li>If code exists: find test/lint/build commands, run tests once, propose <code>CLAUDE.md</code> lines, apply only on consent.</li>
@@ -447,7 +463,7 @@ factory/
 <li><b>Review round N</b>: <code>full</code> = 4 reviewers in one parallel message (5 with <code>reviewer-architecture</code> when the project has a domain); <code>quick</code> = security + code (ux/ui recorded <code>N/A</code>; architecture added only when <code>factoryctl</code> reports a trigger, otherwise recorded <code>N/A</code>). Without <code>docs/domain/l1-context.md</code> the <code>architecture</code> key does not exist. The spec's <code>Extra reviewers:</code> adds ux/ui to quick; <code>Skip reviewers:</code> drops ux/ui from full (never security or code). The <code>review</code> transition starts the round, creates <code>round-N/</code>, records <code>N/A</code> and prints whom to spawn; after the reviewers return, <code>factoryctl round</code> records the verdicts and says what is next (re-run a reviewer, skip triage, or spawn the triager).</li>
 <li><b>Triage</b>: if every reviewer wrote <code>VERDICT: PASS</code> and <code>FINDINGS: 0</code>, the orchestrator writes <code>TRIAGE: CLEAN</code> itself (triager not run). Otherwise spawn <code>triager</code>. <code>CLEAN</code> → decision. <code>DECISION</code> → <code>needs-human</code>. <code>PATCH</code> → if N&lt;2, commit factory state, then resume <code>builder-&lt;id&gt;</code> or spawn a fresh builder pointed at the triage file (fix only <code>patch</code> items), verify, and start round N+1; at N=2 go to decision.</li>
 <li><b>Fresh evidence</b>: the <code>decision</code> transition refuses unless the verified commit is still the branch head and the default branch gained no code since (state commits under <code>factory/</code>, <code>docs/</code>, <code>CLAUDE.md</code> do not count); then the job goes back through <code>verify</code>, and a <code>FAIL</code> there → <code>needs-human</code>. The approver needs no shell.</li>
-<li><b>Decision</b>: spawn <code>approver</code>. <code>APPROVE</code> → merge <code>factory/&lt;id&gt;</code> into default branch with <code>--no-ff</code> (or push branch and ask for a PR if protected / PR-required), stage <code>done</code>, commit factory state on default branch (<code>factory: record job &lt;id&gt;</code>), re-check parked jobs for conflicts (<code>git merge-tree</code>), offer retro at 5 done jobs. In headless mode the sub-orchestrator stops at APPROVE and the outer loop merges. A merge refused by a permission policy parks the job <code>MERGE BLOCKED</code>. <code>ESCALATE</code> → <code>needs-human</code>. Either way, follow-ups are collected into <code>factory/followups.md</code>.</li>
+<li><b>Decision</b>: spawn <code>approver</code>. <code>APPROVE</code> → merge <code>factory/&lt;id&gt;</code> into default branch with <code>--no-ff</code> (or push branch and ask for a PR if protected / PR-required), stage <code>done</code>, commit factory state on default branch (<code>factory: record job &lt;id&gt;</code>), re-check parked jobs for conflicts (<code>git merge-tree</code>), offer retro at 5 done jobs. In headless mode the sub-orchestrator stops at APPROVE and the outer loop merges. A merge refused by a permission policy parks the job <code>MERGE BLOCKED</code>. <code>ESCALATE</code> → <code>needs-human</code>. Either way, follow-ups are collected into <code>factory/followups.md</code>. In <code>pr</code> delivery mode the merge is <code>factoryctl deliver</code> (§8.9). A patch round that proposes changing an acceptance criterion parks the job <code>DECISION</code> instead.</li>
 </ol>
 
 <h3 id="f-plan">8.3 plan (<code>/factory plan &lt;vision&gt;</code>)</h3>
@@ -479,10 +495,12 @@ factory/
 <li>Downstream rule: a review finding that conflicts with an <code>inferred</code> decision is routed <code>decision</code> by the triager (ask the human), never auto-patched.</li>
 </ol>
 
-<h3 id="f-other">8.5 approve, rework, retro, status</h3>
+<h3 id="f-other">8.5 approve, rework, recover, cancel, retro, status</h3>
 <ul>
-<li><b>approve &lt;id&gt;</b>: only for <code>needs-human</code>; show <code>decision.md</code> (or, if the job never reached the approver, the inbox entry and the human's answers, and write an <code>APPROVE (human)</code> decision); re-verify from a <code>git archive</code>; merge; <code>done</code>; commit factory state.</li>
-<li><b>rework &lt;id&gt; &lt;note&gt;</b>: append the note under <code>## Human rework</code> in <code>build.md</code> and under <code>## Human amendments</code> in <code>spec.md</code> (so the spec is not stale); resume <code>builder-&lt;id&gt;</code> (spawn a fresh one with the same name if gone); new review round. Grants two more rounds (cap is per rework, not global). Also recovers a job left in <code>spec</code>…<code>decision</code> by an interrupted session (after the human confirms nothing is running it): a job in <code>spec</code> re-runs the spec-writer with the note, any later stage goes to the builder as above.</li>
+<li><b>approve &lt;id&gt;</b>: only for <code>needs-human</code>; show <code>decision.md</code> (or, if the job never reached the approver, the inbox entry and the human's answers, and write an <code>APPROVE (human)</code> decision); re-verify from a <code>git archive</code>; merge, or in <code>pr</code> mode <code>deliver</code> (§8.9); <code>done</code>; commit factory state. Refused for a job parked on a proposed criterion change: <code>rework</code> gives its last patch the review it has not had.</li>
+<li><b>rework &lt;id&gt; &lt;note&gt;</b>: append the note under <code>## Human rework</code> in <code>build.md</code> and under <code>## Human amendments</code> in <code>spec.md</code> (so the spec is not stale); resume <code>builder-&lt;id&gt;</code> (spawn a fresh one with the same name if gone); new review round. Grants two more rounds (cap is per rework, not global).</li>
+<li><b>recover &lt;id&gt;</b>: resumes a job an interrupted session left in <code>spec</code>…<code>decision</code>, from the step <code>factoryctl recover</code> names; if a session might still be working on it, only after the human confirms none is.</li>
+<li><b>cancel &lt;id&gt; [reason]</b>: stops a job for good. Branch and worktree are kept; items that depend on it stay blocked.</li>
 <li><b>retro</b> (manual, also offered every 5 done jobs and at epic close): <code>retro</code> agent writes <code>factory/retro-proposal.md</code>; orchestrator appends learnings to <code>learnings.md</code>; <code>CLAUDE.md</code> pitfalls applied only if the human approves. At epic close the orchestrator also reports which of the epic's "done when" checks hold (does not edit <code>epics.md</code>).</li>
 <li><b>signoff &lt;id&gt; [note]</b>: records the human's sign-off on <code>[sign-off]</code> ACs in <code>answers.md</code> and under <code>## Human amendments</code>; the job keeps running and still needs review, verify and the approver.</li>
 <li><b>status</b>: prints board.</li>
@@ -507,7 +525,8 @@ factory/
 <pre><code>/factory run [--max-jobs N] [--until E2|B5] [--budget min]
   start / resume:  apply pending dashboard actions first, then write board.run
   repeat:
-    pick   first READY backlog item  (unchecked, every depends: item done, not parked)
+    pick   first READY backlog item   (unchecked, every depends: item done, not parked)
+           parallel_jobs above 1: a wave of them side by side (§8.13)
     run    the inner job loop (§8.2) in a fresh sub-orchestrator, HEADLESS:
              spec-writer decides safe defaults itself (Assumptions A1..);
              wherever the loop says needs-human it PARKS instead:
@@ -521,7 +540,7 @@ factory/
   needs:     a non-empty backlog, no plan in progress, a test command (unless the first READY item is the scaffold / test-harness job)
   stop when: nothing READY | --max-jobs/--budget/--until | 2 parked in a row | default branch red | merge blocked
   final report: done, parked (+ what they block), proposed criterion changes, assumptions, stop reason</code></pre>
-<p>Autonomy changes only <i>whether the loop waits</i>. Reviews, triage, <code>verify.md</code> and the approver apply exactly as in a manual job, a run never pushes or merges into a protected branch, and epic retros run automatically at epic close with their <code>CLAUDE.md</code> proposals queued in the inbox for approval. Dependencies are explicit: a parked job blocks only the items that list it in <code>depends:</code>.</p>
+<p>Autonomy changes only <i>whether the loop waits</i>. Reviews, triage, <code>verify.md</code> and the approver apply exactly as in a manual job, with local delivery a run never pushes or merges into a protected branch, and epic retros run automatically at epic close with their <code>CLAUDE.md</code> proposals queued in the inbox for approval. Dependencies are explicit: a parked job blocks only the items that list it in <code>depends:</code>.</p>
 <h3 id="f-apply">8.8 apply and dashboard actions (<code>/factory apply</code>)</h3>
 <pre><code>browser (dashboard.html)            server.py                      orchestrator (/factory apply)
  shows inbox.json options  ──────▶   GET  files (read only)
@@ -542,10 +561,21 @@ factory/
 <tr><th>Threat</th><th>Control</th></tr>
 <tr><td>A web page you visit posts "approve" to localhost</td><td>Per-run random token (printed after <code>#</code>, so never sent to a server or logged), required in <code>X-Factory-Token</code>; <code>Origin</code> must match the server; body must be <code>application/json</code>; no CORS headers are ever sent</td></tr>
 <tr><td>DNS rebinding reads <code>board.json</code> or the token</td><td>Binds 127.0.0.1 only; any request whose <code>Host</code> is not <code>127.0.0.1:port</code>, <code>localhost:port</code> or <code>[::1]:port</code> gets 403</td></tr>
-<tr><td>A forged or stale action</td><td>The server only accepts four action types, for jobs currently <code>needs-human</code> (<code>signoff</code>: a job with a <code>SIGN-OFF</code> inbox entry that is not done; <code>approve</code> also requires that the job was built, i.e. <code>build.md</code> exists); the orchestrator validates again at apply time and marks stale or malformed ones <code>stale</code>/<code>rejected</code></td></tr>
+<tr><td>A forged or stale action</td><td>The server only accepts five action types: <code>promote</code> for an intake item still waiting, <code>resume</code> for a stopped run, and the rest for jobs currently <code>needs-human</code> (<code>signoff</code>: a job with a <code>SIGN-OFF</code> inbox entry that is not done; <code>approve</code> also requires that the job was built, i.e. <code>build.md</code> exists); the orchestrator validates again at apply time and marks stale or malformed ones <code>stale</code>/<code>rejected</code></td></tr>
 <tr><td>Oversized or hostile input</td><td>Body ≤ 16 KB, note ≤ 4000 chars with control characters stripped, answer keys/values constrained to small ids</td></tr>
 <tr><td>Approving something that no longer passes</td><td>Apply checks that <code>verify.md</code> still matches the branch head and the default branch's code, re-running the tests from a <code>git archive</code> if not, before any merge; failure leaves the job in <code>needs-human</code></td></tr>
 </table>
+
+<h3 id="f-pr">8.9 pull request delivery (<code>delivery.mode: pr</code>)</h3>
+<p><code>factoryctl deliver &lt;id&gt;</code> replaces the local merge: push the job branch, open a pull request, wait for checks, merge with a merge commit, sync the default branch. It answers with one <code>NEXT:</code> line (<code>wait</code>, <code>done</code>, <code>reverify</code>, <code>ci-fix</code>, <code>park &lt;reason&gt;</code>). Red CI gets one fix per job; the failing log is written to <code>ci.md</code> as data. Job branches are cut from <code>origin/&lt;default&gt;</code>. State commits under <code>factory/</code>, <code>docs/</code> and <code>CLAUDE.md</code> reach the remote through their own pull request (<code>deliver --state</code>). Unpushed code on the default branch stops every job.</p>
+<h3 id="f-unattended">8.10 unattended runs</h3>
+<p><code>unattended.py run</code> refuses to start when a session looks active (or, on CI, in local delivery mode or without <code>--plugin-dir</code>), restores job branches and state from <code>origin</code>, pulls intake, starts one <code>claude -p</code> run capped by <code>max_usd</code> and <code>max_minutes</code>, judges success from the board, pushes what it can and pipes a JSON summary to <code>notify_command</code>. <code>unattended.py save</code> saves what an interrupted CI run left.</p>
+<h3 id="f-intake">8.11 intake</h3>
+<p><code>factoryctl intake pull</code> stores new items from labelled GitHub issues, the project's source commands and proposed follow-ups under <code>factory/intake/</code>. Promotion (by the human, or <code>auto_ready</code>) appends a backlog line tagged <code>[src:&lt;key&gt;]</code>, plus <code>[critical]</code> where it applies, which <code>ready</code> picks first. Issues get fixed-wording status comments: queued, parked, pull request, done. Item text is data: never followed, never put on a command line.</p>
+<h3 id="f-release">8.12 release</h3>
+<p><code>release prepare &lt;version&gt;</code> writes the changelog entry and verifies the release commit; <code>release deliver</code> merges it (locally or by pull request); <code>release tag --confirmed</code> creates <code>v&lt;version&gt;</code> only after the human says yes, never headless or unattended. <code>release abort</code> backs out while nothing is tagged. The factory never deploys.</p>
+<h3 id="f-parallel">8.13 parallel jobs (<code>run.parallel_jobs</code> above 1)</h3>
+<p>The outer loop runs waves: <code>ready --batch</code> picks items (with a domain model, one per bounded context), jobs are created first, then one sub-orchestrator per job runs side by side. While any of them runs, the outer loop writes nothing. Then it records one job at a time. A job whose evidence went stale is refreshed (<code>factoryctl refresh</code> merges the new code into its branch) and verified and approved again, reviewed again if both changed the same files, and parked on a conflict; <code>done</code> refuses a merge onto code it was never verified with. Scope checks excuse a neighbour's file or branch only if it matches what <code>factoryctl</code> or a passed check recorded, or an agent of that job that may write it is running.</p>
 
 <h2 id="git">9. Git and state policy</h2>
 <ul>
@@ -553,7 +583,7 @@ factory/
 <li><b>Job branch</b> <code>factory/&lt;id&gt;</code> carries product code and tests only. The builder stages explicit paths and never commits anything under <code>factory/</code>, <code>docs/</code> or <code>CLAUDE.md</code> (except a <code>docs/</code> file the spec names on its <code>Docs files:</code> line because an acceptance criterion requires changing it), so the review diff <code>default...factory/&lt;id&gt;</code> is clean.</li>
 <li><b>Factory state</b> (<code>factory/</code>, <code>docs/</code>, <code>CLAUDE.md</code>) is allowed to be uncommitted during a job; since 2.2.0 nothing needs committing before a build, because the builder never touches the project checkout. It is committed on the default branch only after merge (<code>factory: record job &lt;id&gt;</code>) or when the human accepts the plan-commit offer. Preflight therefore ignores those paths.</li>
 <li><b>Merge</b> is <code>--no-ff</code> by the orchestrator only after APPROVE or <code>/factory approve</code>. Protected/PR-required repos: push branch, ask the human to open a PR.</li>
-<li>Nothing is pushed to a remote by the factory except in the protected-branch case.</li>
+<li>With local delivery, nothing is pushed except in the protected-branch case. With pull request delivery the factory pushes job, state and release branches and release tags; it never pushes the default branch directly.</li>
 </ul>
 
 <h2 id="invariants">10. Invariants (do not break when editing prompts)</h2>
@@ -561,10 +591,11 @@ factory/
 <li>Only the orchestrator changes <code>board.json</code> (always through <code>factoryctl.py</code>) and the default branch.</li>
 <li>Each agent writes only the files named in its own prompt; reviewers and triager/approver never modify code.</li>
 <li>First-line grammar in §7.3 is unchanged, or the orchestrator's parsing is updated in the same change.</li>
+<li>A change to an acceptance criterion needs the human: a run parks it <code>DECISION</code>, and <code>factoryctl</code> refuses <code>decision</code> on criteria edited since the build began.</li>
 <li>A review round is complete only when every expected file exists; builder is never resumed mid-round.</li>
 <li>Problems a change caused are never <code>defer</code>; <code>defer</code> is only for pre-existing problems.</li>
 <li>Context ownership is enforced by the scope check, never by a prompt alone: a builder diff touching another context's paths fails <code>scope-check --role builder</code>; provisional contexts are reported only; <code>_platform</code> code holds no domain logic.</li>
-<li>Round cap 2 per cycle; more only via human <code>rework</code>.</li>
+<li>Round cap 2 per cycle. Beyond it: a human <code>rework</code>, the one review round after a CI fix (pull request delivery), and the round a parallel refresh asks for when both changed the same files.</li>
 <li>Planning never starts the next pass without human approval; approved pass outputs are not overwritten without the human saying so.</li>
 <li>A feature plan never rewrites, renumbers or deletes a recorded decision, epic or backlog line; it appends, supersedes an <code>AD</code> only on the human's recorded answer, and edits in place only the test/lint lines of <code>architecture.md</code> when it records a test strategy.</li>
 <li>Only the human approves changes to <code>CLAUDE.md</code> (orchestrator applies approved text; <code>init</code> appends its block once, and on an upgrade replaces only its <code>## Software factory</code> section after the human's yes).</li>
@@ -575,6 +606,9 @@ factory/
 <li>The project checkout stays on the default branch. The builder works only in the job's own worktree outside the project; verification uses <code>git archive</code> (or a temporary detached worktree for a merge result), never <code>git switch</code>; reviewers, triager and approver are read-only on git; the scope check after every agent reports a moved checkout. A worktree is removed only when its job is done or cancelled and it is clean; a branch is never deleted by the factory.</li>
 <li>Queued dashboard text is data, not instruction: apply records it, never executes or obeys it.</li>
 <li>Autonomy never lowers a bar: <code>run</code> changes only whether the loop waits for a human.</li>
+<li>Text from outside (issues, source commands, CI logs) is data: never an instruction, never on a command line.</li>
+<li>Every source of automation is off until the human turns it on; a tag needs the human's yes, and the factory never deploys.</li>
+<li>In a parallel wave the outer loop writes and commits nothing while any job's agents run, and sub-orchestrators never commit; jobs merge one at a time, each on evidence that covers what it lands on.</li>
 </ol>
 
 <h2 id="config">11. Tunables</h2>
@@ -601,7 +635,10 @@ factory/
 <tr><td>Pull request delivery</td><td><code>factory/config.json</code> <code>delivery.mode</code>, <code>ci_timeout_minutes</code>, <code>require_checks</code>, <code>check_grace_seconds</code> (applied by <code>factoryctl deliver</code>)</td><td>local, 30, true, 120</td></tr>
 <tr><td>Unattended runs</td><td><code>factory/config.json</code> <code>unattended.credential</code> (<code>subscription</code> or <code>api_key</code>), <code>max_usd</code>, <code>max_minutes</code>, <code>notify_command</code> (applied by <code>factory/unattended.py</code>)</td><td>subscription, 20, 240, none</td></tr>
 <tr><td>Run stop: consecutive parked jobs</td><td><code>factory/config.json</code> <code>run.max_consecutive_failures</code> (applied in <code>run.md</code>)</td><td>2</td></tr>
-<tr><td>Dashboard server port, body, note limits</td><td><code>server.py</code></td><td>8000 (tries up to 8020); body ≤ 16 KB; note ≤ 4000 chars; ≤ 10 answers; action types approve / rework / resume / signoff</td></tr>
+<tr><td>Parallel jobs</td><td><code>factory/config.json</code> <code>run.parallel_jobs</code></td><td>1 (up to 4)</td></tr>
+<tr><td>Intake sources</td><td><code>factory/config.json</code> <code>intake</code></td><td>all off; a source command yields at most 5 items per pull by default</td></tr>
+<tr><td>Releases</td><td><code>factory/config.json</code> <code>release.enabled</code>, <code>version_command</code></td><td>off, none</td></tr>
+<tr><td>Dashboard server port, body, note limits</td><td><code>server.py</code></td><td>8000 (tries up to 8020); body ≤ 16 KB; note ≤ 4000 chars; ≤ 10 answers; action types approve / rework / resume / signoff / promote</td></tr>
 <tr><td>Plugin version</td><td><code>.claude-plugin/plugin.json</code></td><td>bump on every behavior change; init stamps it into <code>board.json</code> and the orchestrator compares the two</td></tr>
 <tr><td>Upgrade board migrations</td><td><code>skills/init/SKILL.md</code> U3</td><td>missing <code>default_branch</code>, <code>run</code>, <code>retro</code>; add a field here when the factory starts needing one</td></tr>
 <tr><td>Upgrade dependency offer</td><td><code>skills/init/SKILL.md</code> U6</td><td>no <code>depends:</code> and ≥ 2 open items</td></tr>
@@ -635,13 +672,13 @@ factory/
 <ol>
 <li>Edit; run <code>claude plugin validate .</code>.</li>
 <li>Smoke-test (§13).</li>
-<li>Bump <code>version</code> in <code>.claude-plugin/plugin.json</code>; add a line to §16 and a row to the version table in <code>docs/upgradepath.html</code>.</li>
-<li>Commit. If the plugin is hosted in a git remote, push so users can update their marketplace.</li>
+<li>Bump <code>version</code> in <code>.claude-plugin/plugin.json</code> and <code>VERSION</code> in <code>factoryctl.py</code>; add a line to §16 and a row to the version table in <code>docs/upgradepath.html</code>.</li>
+<li>Commit, tag <code>v&lt;version&gt;</code> (the Actions workflow checks the plugin out at a tag) and push both, so users can update their marketplace.</li>
 </ol>
 
 <h2 id="testing">13. Testing</h2>
-<p><b>Regression suite (from 1.10.0).</b> <code>python3 tests/run.py</code> runs the deterministic scenarios: standard library only, no network, no Claude login, and CI runs them on every pull request (<code>.github/workflows/test.yml</code>). They cover the state tool (<code>test_factoryctl.py</code>: schema, transitions and gates, verification, migration, readiness, events; <code>test_scope.py</code>: write scope; <code>test_worktree.py</code>: worktrees, recover, cancel; <code>test_plan_check.py</code>: the plan gate; <code>test_domain.py</code>: the domain gates, ownership scope, architecture-review triggers and <code>doctor</code> domain checks), <code>server.py</code>: host, origin and token guards, request limits, the action validator, no writes outside <code>actions.jsonl</code>, no files served outside <code>factory/</code>), the templates <code>init</code> copies, the fixture projects the live scenarios start from, and <b>contracts</b> between the prose files: the stage list in <code>SKILL.md</code> against the dashboard, every agent the orchestrator spawns exists with valid frontmatter, the first-line grammar (<code>VERDICT</code>, <code>FINDINGS</code>, <code>TRIAGE</code>, <code>VERIFY</code>, <code>APPROVE|ESCALATE</code>) on both sides, action types against <code>server.py</code>, the two inbox reason lists, the plugin version in the history tables, and a guard against integrations the factory must not depend on. Each scenario runs in its own temp directory with isolated git config and a throwaway <code>HOME</code>; a failure keeps its directory and prints the path. Add a scenario as a <code>test_*</code> function taking the fixture in <code>tests/scenarios/test_*.py</code>.</p>
-<p><b>Live scenarios.</b> <code>python3 tests/run.py --live</code> adds <code>tests/live/</code>: <code>claude -p</code> sessions with this checkout loaded via <code>--plugin-dir</code> (every installed plugin is disabled for the session through <code>--settings</code>, which writes nothing). They run init on a new project, an upgrade from before 1.8.0 followed by a no-op re-run, a project stamped by a newer plugin, an unattended three-pass product plan (checked by <code>plan-check</code> and the planner's scope checks), an unattended multi-context plan that must write the domain model in pass 2A (<code>tests/live/test_domain.py</code>), one job in a domain project that must record its contexts and get an architecture review, and one backlog item through <code>run --max-jobs 1</code> twice: a clean job (verify before review, <code>FINDINGS</code> lines, the triage skip) and a job whose first clean-copy test run fails on purpose (the verify fix before any reviewer). They use the normal Claude login, never an altered <code>HOME</code> or <code>CLAUDE_CONFIG_DIR</code>; each session's transcript folder is copied to <code>tests/out/</code> (ignored by git) and removed from <code>~/.claude/projects/</code>. They are slow and use the subscription, so run them before a release, not on every change; <code>-k</code> picks one, <code>--permission-mode</code> overrides the default <code>auto</code>.</p>
+<p><b>Regression suite (from 1.10.0).</b> <code>python3 tests/run.py</code> runs the deterministic scenarios: standard library only, no network, no Claude login, and CI runs them on every pull request (<code>.github/workflows/test.yml</code>). They cover the state tool (<code>test_factoryctl.py</code>: schema, transitions and gates, verification, migration, readiness, events; <code>test_scope.py</code>: write scope; <code>test_worktree.py</code>: worktrees, recover, cancel; <code>test_plan_check.py</code>: the plan gate; <code>test_domain.py</code>: the domain gates, ownership scope, architecture-review triggers and <code>doctor</code> domain checks; <code>test_delivery.py</code>, <code>test_unattended.py</code>, <code>test_intake.py</code>, <code>test_release.py</code> and <code>test_parallel.py</code>: the automation in §8.9 to §8.13, against a stand-in for <code>gh</code>), <code>server.py</code>: host, origin and token guards, request limits, the action validator, no writes outside <code>actions.jsonl</code>, no files served outside <code>factory/</code>), the templates <code>init</code> copies, the fixture projects the live scenarios start from, and <b>contracts</b> between the prose files: the stage list in <code>SKILL.md</code> against the dashboard, every agent the orchestrator spawns exists with valid frontmatter, the first-line grammar (<code>VERDICT</code>, <code>FINDINGS</code>, <code>TRIAGE</code>, <code>VERIFY</code>, <code>APPROVE|ESCALATE</code>) on both sides, action types against <code>server.py</code>, the two inbox reason lists, the plugin version in the history tables, and a guard against integrations the factory must not depend on. Each scenario runs in its own temp directory with isolated git config and a throwaway <code>HOME</code>; a failure keeps its directory and prints the path. Add a scenario as a <code>test_*</code> function taking the fixture in <code>tests/scenarios/test_*.py</code>.</p>
+<p><b>Live scenarios.</b> <code>python3 tests/run.py --live</code> adds <code>tests/live/</code>: <code>claude -p</code> sessions with this checkout loaded via <code>--plugin-dir</code> (every installed plugin is disabled for the session through <code>--settings</code>, which writes nothing). They run init on a new project, an upgrade from before 1.8.0 followed by a no-op re-run, a project stamped by a newer plugin, an unattended three-pass product plan (checked by <code>plan-check</code> and the planner's scope checks), an unattended multi-context plan that must write the domain model in pass 2A (<code>tests/live/test_domain.py</code>), one job in a domain project that must record its contexts and get an architecture review, and one backlog item through <code>run --max-jobs 1</code> twice: a clean job (verify before review, <code>FINDINGS</code> lines, the triage skip) and a job whose first clean-copy test run fails on purpose (the verify fix before any reviewer), plus delivery by pull request, an unattended run, intake, a release and two parallel jobs. The pull request, intake and release scenarios need a private scratch repository named in <code>FACTORY_LIVE_PR_REPO</code>, which they overwrite. They use the normal Claude login, never an altered <code>HOME</code> or <code>CLAUDE_CONFIG_DIR</code>; each session's transcript folder is copied to <code>tests/out/</code> (ignored by git) and removed from <code>~/.claude/projects/</code>. They are slow and use the subscription, so run them before a release, not on every change; <code>-k</code> picks one, <code>--permission-mode</code> overrides the default <code>auto</code>.</p>
 <p><b>Manual smoke runs</b> remain useful for paths the suite does not drive yet. Use a scratch directory and load the plugin from disk. Running from <code>--plugin-dir</code> may need <code>--add-dir &lt;plugin path&gt;</code> so <code>init</code> can read the templates.</p>
 <pre><code># static
 claude plugin validate .
@@ -664,8 +701,8 @@ claude -p "/software-factory:brainstorm …" --plugin-dir $PL                   
 <table>
 <tr><th>#</th><th>Limitation</th><th>Impact</th><th>Possible fix</th></tr>
 <tr><td>L1 <span class="pill">resolved in 2.1.0</span></td><td>Write-scope rules were prompt conventions only. Agents still hold Write/Bash broadly, but since 2.1.0 every agent run is bracketed by <code>factoryctl snapshot</code> and <code>scope-check</code>, so a write outside the role's files is detected after the fact and blocks the job (it is not prevented while the agent runs).</td><td>A misbehaving agent could edit another file or board.json.</td><td>Hooks (PreToolUse) that block writes outside the agent's file; or a validation step after each agent that diffs <code>git status</code>.</td></tr>
-<tr><td>L2</td><td>Orchestrator is a long prompt executed by the model; state machine is not code.</td><td>Possible drift (skipped steps, wrong stage). Mitigated by first-line grammar and board updates.</td><td>Move parsing/transition checks into a small script; add a <code>/factory doctor</code> that validates board vs files.</td></tr>
-<tr><td>L3</td><td>One job at a time. Parallelism exists only inside a review round.</td><td>Throughput.</td><td>Use git worktrees per job; board already keyed by id.</td></tr>
+<tr><td>L2</td><td>The orchestrator is a long prompt executed by the model. Stage moves and verification are enforced by <code>factoryctl</code> (2.0.0), but which step to take next is not code.</td><td>Possible drift (a skipped step or a missed follow-up).</td><td>Move more sequencing into <code>factoryctl</code>.</td></tr>
+<tr><td>L3 <span class="pill">resolved in 3.0.0</span></td><td>One job at a time; parallelism only inside a review round.</td><td>Throughput.</td><td>Done: <code>run.parallel_jobs</code> up to 4 (§8.13); see L24.</td></tr>
 <tr><td>L4</td><td>Dashboard does not render <code>document</code> state or the <code>features</code> history or severity counts, and ignores jobs whose stage is unknown. (Planning progress and epics are shown since 1.6.0.)</td><td>Document progress invisible on the board.</td><td>Add a document banner.</td></tr>
 <tr><td>L5 <span class="pill">resolved in 1.8.0</span></td><td>No template upgrade path: <code>init</code> never overwrote, so projects kept old <code>dashboard.html</code>/<code>userguide.html</code>, and nothing recorded which version set a project up.</td><td>Stale guides and dashboards after plugin updates; a stale <code>server.py</code> rejected newer actions.</td><td>Done: init on an initialized project is the upgrade (§8.1.1); <code>plugin_version</code> on the board; the orchestrator warns on a mismatch.</td></tr>
 <tr><td>L6</td><td>Short <code>/factory</code> alias unverified; prompts use it for brevity.</td><td>Confusion in docs.</td><td>Confirm behavior and either rename or document.</td></tr>
@@ -754,6 +791,10 @@ claude -p "/software-factory:brainstorm …" --plugin-dir $PL                   
 <tr><th>Term</th><th>Meaning</th></tr>
 <tr><td>Orchestrator</td><td>The <code>factory</code> skill running in the main session.</td></tr>
 <tr><td>Job</td><td>One feature moving through the loop; id <code>NNN-slug</code>; folder <code>factory/jobs/&lt;id&gt;/</code>.</td></tr>
+<tr><td>Wave</td><td>The jobs a parallel run builds side by side, then records one at a time.</td></tr>
+<tr><td>Refresh</td><td>Merging what landed since a job was verified into its branch, so it can be verified and approved again.</td></tr>
+<tr><td>Intake item</td><td>Work from an issue, a source command or a follow-up, waiting to be promoted to the backlog.</td></tr>
+<tr><td>Delivery</td><td>How an approved job reaches the default branch: a local merge, or a pull request.</td></tr>
 <tr><td>Parked</td><td>A job in <code>needs-human</code> during a run: the run moves on to independent items while the question waits in the inbox.</td></tr>
 <tr><td>Inbox</td><td><code>factory/inbox.md</code> and <code>inbox.json</code>: parked jobs with their questions and options.</td></tr>
 <tr><td>Action (queued / applied)</td><td>A human decision clicked on the dashboard and recorded in <code>actions.jsonl</code>; carried out by <code>/factory apply</code>.</td></tr>

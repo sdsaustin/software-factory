@@ -89,7 +89,7 @@ ol.story>li{margin:10px 0}
 <div class="callout warn"><b>Not in this plugin repo.</b> If you are developing <code>software-factory</code> itself, skip Impeccable here. Install it in the product you are factory-building.</div>
 
 <h2 id="record">3. Record the design, then commit it</h2>
-<p>Impeccable writes two files at the repository root. Commit both on the default branch before the next <code>/software-factory:factory next</code> or <code>run</code>. A job refuses to start when anything outside <code>factory/</code>, <code>docs/</code> and <code>CLAUDE.md</code> is uncommitted.</p>
+<p>Impeccable writes two files at the repository root. Commit both on the default branch before the next <code>/software-factory:factory next</code> or <code>run</code>. A job refuses to start when anything outside <code>factory/</code>, <code>docs/</code> and <code>CLAUDE.md</code> is uncommitted. With pull request delivery, push the commit too: job branches start from <code>origin</code>, and the factory refuses to work on top of unpushed code.</p>
 <table>
   <tr><th>Command</th><th>When</th><th>File</th><th>What it holds</th></tr>
   <tr><td><code>/impeccable init</code></td><td>Once, as soon as you can name the users</td><td><code>PRODUCT.md</code></td><td>Audience, purpose, constraints, voice. Facts about the product, separate from the palette.</td></tr>
@@ -148,7 +148,7 @@ ol.story>li{margin:10px 0}
 
 <h3 id="rework">A built screen needs a design pass</h3>
 <p>The job is on <code>factory/&lt;id&gt;</code>. You are on the default branch. The page you want to correct is on the job branch. Leave that branch to the builder. A hand edit there never gets a <code>build.md</code> entry, so the next review sees a diff nobody accounted for, and an uncommitted edit on the default branch blocks the next job.</p>
-<p>Look at the page (the builder’s dev server, or a preview of the branch). Then send one note:</p>
+<p>The builder works in the job’s own git worktree, by default under <code>.software-factory-worktrees/</code> next to the project (<code>git worktree list</code> shows where). The worktree is removed when the job merges. To look before that, run the dev server from that folder or a preview of the branch, and change nothing there. Then send one note:</p>
 <pre><code>/software-factory:factory rework 014-settings Polish the settings page to match DESIGN.md.
 Keep every acceptance criterion. Do not add product behaviour.
 Run `npx impeccable detect` on the UI files this job changed and fix the findings.</code></pre>
@@ -179,7 +179,8 @@ npx impeccable detect --list-rules      # the catalog, no scan</code></pre>
 <ul>
   <li>Leave Impeccable hooks off. <code>npx impeccable install --no-hooks</code> is the setup this guide uses. If you turned hooks on for a live session, turn them off before <code>/software-factory:factory run</code>.</li>
   <li>Commit or discard <code>PRODUCT.md</code>, <code>DESIGN.md</code> and any screen edits first. <code>run</code> and <code>next</code> stop on a dirty tree outside <code>factory/</code>, <code>docs/</code> and <code>CLAUDE.md</code>.</li>
-  <li>Let the run finish a job before you start an Impeccable session on the same files. One writer at a time: the builder on <code>factory/&lt;id&gt;</code>, you on the default branch between jobs.</li>
+  <li>Do not edit or commit anything in the project checkout while a job is being built or reviewed: the factory checks what changed after each agent, and parks the job as <code>SCOPE VIOLATION</code>. Wait for the run to stop.</li>
+  <li>Let the run finish before you start an Impeccable session on the same files. One writer at a time: the builder on <code>factory/&lt;id&gt;</code>, you on the default branch between jobs.</li>
   <li>Parked UI jobs wait in <code>factory/inbox.md</code>. A design correction is a rework, from the dashboard or from the command in <a href="#rework">section 5</a>. Approving merges what was built.</li>
 </ul>
 

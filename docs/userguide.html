@@ -64,6 +64,12 @@ ol.story>li{margin:10px 0}
   <a href="#loop">10 Inside one job</a>
   <a href="#commands">11 Commands</a>
   <a href="#domain">Bounded contexts</a>
+  <a href="#auto">Automation</a>
+  <a class="sub" href="#pr">Pull requests</a>
+  <a class="sub" href="#unattended-runs">Unattended</a>
+  <a class="sub" href="#intake">Intake</a>
+  <a class="sub" href="#releases">Releases</a>
+  <a class="sub" href="#parallel">Parallel jobs</a>
   <a href="#files">12 Files you will see</a>
   <a href="#dashboard">13 Dashboard</a>
   <a href="#role">14 Your role</a>
@@ -77,7 +83,7 @@ ol.story>li{margin:10px 0}
 </header>
 
 <h2 id="what">1. What you are using</h2>
-<p>The factory is a set of skills and agents that run in a Claude Code session. You describe the outcome. The factory writes a spec, builds it on its own git branch, has independent reviewers check the diff, and either merges it or stops with a specific question. Nothing runs in the background: the only server is an optional local dashboard (<code>factory/server.py</code>). State lives in <code>factory/</code>, <code>docs/</code> and <code>CLAUDE.md</code> inside your project.</p>
+<p>The factory is a set of skills and agents that run in a Claude Code session. You describe the outcome. The factory writes a spec, builds it on its own git branch, has independent reviewers check the diff, and either merges it or stops with a specific question. Unless you set up <a href="#unattended-runs">unattended runs</a>, nothing runs on its own: the only server is an optional local dashboard (<code>factory/server.py</code>). State lives in <code>factory/</code>, <code>docs/</code> and <code>CLAUDE.md</code> inside your project.</p>
 <div class="grid2">
   <div class="card"><h3>You keep the judgment</h3><p>Who the product is for, what is in scope, which stack to use, and whether a risky change should merge. Those stops are called <code>needs-human</code>.</p></div>
   <div class="card"><h3>The factory keeps the paperwork</h3><p>Specs, tests, reviews, triage and the merge. Each agent reads files and writes one file, so a long session can be resumed from disk.</p></div>
@@ -85,7 +91,7 @@ ol.story>li{margin:10px 0}
 <p>Work is sized to the job. A one-line bugfix uses the <b>quick</b> track (security and code review). A feature that touches auth, data or a user flow uses the <b>full</b> track (security, UX, UI and code). In a project with a domain model (see <a href="#domain">Bounded contexts</a>), an <b>architecture</b> reviewer also runs on every full job, and on a quick job when the change touches a published interface or a shared path. The spec can adjust either: a quick job with a visible surface can add the UX or UI reviewer (<code>Extra reviewers:</code>), and a full job with no screen can drop UI or UX (<code>Skip reviewers:</code>). Security and code review always run. A whole product starts with a plan, then a queue of small jobs.</p>
 
 <h2 id="install">2. Install once, then init each project</h2>
-<p>Install the plugin in Claude Code:</p>
+<p>Install the plugin in Claude Code. The planner runs on Claude Fable, which may bill to usage credits; without access to it, the planner runs on Opus.</p>
 <pre><code>/plugin marketplace add &lt;path-or-github-repo-of-this-plugin&gt;
 /plugin install software-factory@software-factory</code></pre>
 <p>For local development of this repo: <code>claude --plugin-dir /path/to/software-factory</code>.</p>
@@ -103,7 +109,7 @@ ol.story>li{margin:10px 0}
 <table>
   <tr><th>Skill</th><th>What it does</th><th>Use it when</th><th>It writes</th></tr>
   <tr><td><code>/software-factory:init</code></td><td>One-time setup. It records the default branch and copies the factory files. It adds the project-context block to <code>CLAUDE.md</code>, finds your test command in existing code, and offers the merge permission.</td><td>Once per project, before anything else. Again after every plugin update: on an initialized project it upgrades the plugin-owned files and leaves your state alone. It asks about the merge permission again if the rule is missing.</td><td><code>factory/</code>, <code>CLAUDE.md</code>, <code>.gitignore</code>, and <code>.claude/settings.local.json</code> (only if you say yes)</td></tr>
-  <tr><td><code>/software-factory:factory</code></td><td>The orchestrator. Everything else is a sub-command of it: <code>plan</code>, <code>document</code>, <code>&lt;feature&gt;</code>, <code>next</code>, <code>run</code>, <code>apply</code>, <code>approve</code>, <code>rework</code>, <code>signoff</code>, <code>status</code>, <code>retro</code> (see <a href="#commands">Commands</a>). It starts every agent, and it is the only part that merges.</td><td>Whenever you want something planned, built, merged or answered.</td><td><code>factory/board.json</code>, the inbox, job folders, merges and state commits</td></tr>
+  <tr><td><code>/software-factory:factory</code></td><td>The orchestrator. Everything else is a sub-command of it: <code>plan</code>, <code>document</code>, <code>&lt;feature&gt;</code>, <code>next</code>, <code>run</code>, <code>apply</code>, <code>approve</code>, <code>rework</code>, <code>signoff</code>, <code>recover</code>, <code>cancel</code>, <code>status</code>, <code>doctor</code>, <code>retro</code>, <code>intake</code>, <code>release</code> (see <a href="#commands">Commands</a>). It starts every agent, and it is the only part that merges.</td><td>Whenever you want something planned, built, merged or answered.</td><td><code>factory/board.json</code>, the inbox, job folders, merges and state commits</td></tr>
   <tr><td><code>/software-factory:brainstorm [topic]</code></td><td>A coach that draws ideas out of <i>you</i>, then helps you narrow them with MoSCoW (Must / Should / Could / Won't).</td><td>You have a sentence or two and no clear direction yet.</td><td><code>docs/brainstorm-log.md</code>, <code>docs/intent.md</code></td></tr>
   <tr><td><code>/software-factory:grill [topic]</code></td><td>An interviewer that turns a direction into decisions, round by round, until nothing important is left assumed.</td><td>You know roughly what you want (a vision, a spec, a design, a big feature) and want it stress-tested.</td><td><code>docs/grill-log.md</code>, <code>docs/intent.md</code> (or a job's <code>grill-log.md</code> and <code>answers.md</code>)</td></tr>
 </table>
@@ -269,6 +275,8 @@ claude
   <tr><td>The spec has a product choice with no safe default</td><td><code>spec.md</code> section <b>Open decisions</b>, then a grill</td><td>Answer the questions. The spec is rewritten and the build starts. Code has not been written yet.</td></tr>
   <tr><td>There is no test command in <code>CLAUDE.md</code></td><td>The job never leaves the gate (the scaffold job and a feature plan's test-harness job are the exceptions)</td><td>Fill in the test command, let the spec-writer fill it when the stack already exists, or plan a capability: a feature plan on a project without tests records the test command and puts a test-harness job first.</td></tr>
   <tr><td>Triage found a product call, or two reasonable fixes</td><td><code>TRIAGE: DECISION</code> in <code>round-N/triage.md</code></td><td><code>/software-factory:factory rework &lt;id&gt; &lt;which fix you want&gt;</code></td></tr>
+  <tr><td>The builder says a fix needs an acceptance criterion changed</td><td>Parked as <code>DECISION: criterion change proposed</code> (in a single job you are asked at once)</td><td>Agree or refuse with <code>rework &lt;id&gt; &lt;answer&gt;</code>. The criteria are never changed on the builder's word.</td></tr>
+  <tr><td>CI stayed red, or the pull request could not merge (<a href="#pr">pull request delivery</a>)</td><td><code>CI FAIL</code> or <code>NEEDS PR</code>, with the pull request link</td><td>Fix the check or give the review on the pull request, then run <code>approve &lt;id&gt;</code>. A <code>run</code> also retries <code>NEEDS PR</code> jobs by itself.</td></tr>
   <tr><td>The approver will not merge</td><td><code>decision.md</code> starts with <code>ESCALATE</code> and names the question</td><td><code>/software-factory:factory approve &lt;id&gt;</code> after you have read it, or <code>/software-factory:factory rework &lt;id&gt; &lt;note&gt;</code></td></tr>
   <tr><td>Tests still failed after the builder's one fix, or failed when the default branch moved under the job</td><td><code>verify.md</code> starts with <code>VERIFY: FAIL</code></td><td>Read the failure, then rework with what should change</td></tr>
   <tr><td>A criterion only a person can meet (a product-owner OK, a legal or on-device check)</td><td>An acceptance criterion tagged <code>[sign-off]</code>; <code>decision.md</code> starts <code>ESCALATE</code> with <code>Sign-off needed:</code></td><td>Check it, then <code>/software-factory:factory approve &lt;id&gt;</code>. To save the wait, sign off early with <code>/software-factory:factory signoff &lt;id&gt; [note]</code> (or the dashboard) while the job is still building. The job still needs review and the approver before it merges.</td></tr>
@@ -279,7 +287,7 @@ claude
 </table>
 <p><b>Follow-ups.</b> Reviewers note out-of-scope problems under <code>## Follow-ups</code>, and the factory collects them, once each, in <code>factory/followups.md</code>. Nothing there is built on its own. When two jobs have deferred the same issue, the factory marks it <code>(proposed)</code> and asks whether to add it to the backlog. You decide, and you can delete or promote any line yourself.</p>
 <h3 id="unattended">Let it run on its own, and answer once at the end</h3>
-<p>Instead of repeating <code>next</code>, run <code>/software-factory:factory run</code> after the plan is approved. It works through the whole backlog on its own, one job at a time, using the same loop and the same bars (reviews, triage, tests, approver). A job that needs you is <b>parked</b>, not waited on: its question goes to <code>factory/inbox.md</code> and <code>inbox.json</code>, and the run carries on with every item that does not depend on it. Items that do depend on a parked job simply wait.</p>
+<p>Instead of repeating <code>next</code>, run <code>/software-factory:factory run</code> after the plan is approved. It works through the whole backlog on its own, one job at a time unless you turn on <a href="#parallel">parallel jobs</a>, using the same loop and the same bars (reviews, triage, tests, approver). A job that needs you is <b>parked</b>, not waited on: its question goes to <code>factory/inbox.md</code> and <code>inbox.json</code>, and the run carries on with every item that does not depend on it. Items that do depend on a parked job simply wait.</p>
 <ul>
   <li>Without a human in the loop the spec-writer decides every safe-default choice itself and records it under <b>Assumptions</b> (<code>A1</code>, <code>A2</code>, ...). The run report lists them so you can override any.</li>
   <li>The backlog gives each item an id and its prerequisites: <code>- [ ] B3 [E1] Report (depends: B2)</code>. The planner writes these.</li>
@@ -293,7 +301,7 @@ claude
   <tr><td>The default branch fails its tests after a merge</td><td>Everything built next would sit on a broken base</td></tr>
   <tr><td>A merge was refused by your permission settings</td><td>Every later merge would be refused too. The job is parked as <code>MERGE BLOCKED</code>; approve it from the dashboard (or <code>/factory approve &lt;id&gt;</code>) and the factory merges it. To prevent it, say yes when <code>/software-factory:init</code> offers the merge permission (<code>Bash(git merge --no-ff factory/*)</code>)</td></tr>
 </table>
-<p>The background job for each item stops once the approver approves; the run itself, in your session, does the merge. A run never pushes and never merges into a protected default branch; those jobs are parked as <code>NEEDS PR</code>.</p>
+<p>The background job for each item stops once the approver approves; the run itself, in your session, does the merge. With local delivery a run never pushes and never merges into a protected default branch; those jobs are parked as <code>NEEDS PR</code>. With <a href="#pr">pull request delivery</a> it pushes each approved job and merges its pull request once checks pass.</p>
 <h3 id="clicks">Answer from the dashboard</h3>
 <p>Each parked job appears in the dashboard’s <b>Needs you</b> panel with its question and the options, the recommended one highlighted. Pick an option (or use <b>Use recommendations</b>), add a note if you like, and submit. Approving asks for one more confirmation. The click is only <b>queued</b>; nothing runs until you tell the factory in your Claude session:</p>
 <pre><code>&gt; /software-factory:factory apply</code></pre>
@@ -325,7 +333,7 @@ claude
   <tr><th>Step</th><th>Who</th><th>What you get</th></tr>
   <tr><td>Spec</td><td>spec-writer</td><td><code>factory/jobs/&lt;id&gt;/spec.md</code> — intent, non-goals, numbered acceptance criteria, assumptions, baseline test run, <code>Track: quick</code> or <code>full</code>, and, with a domain model, a <code>Contexts:</code> line naming the bounded contexts the job may change</td></tr>
   <tr><td>Gate</td><td>orchestrator</td><td>Build starts only when intent, acceptance criteria and a test command are present. Open decisions stop the job first.</td></tr>
-  <tr><td>Build</td><td>builder, on <code>factory/&lt;id&gt;</code></td><td>Code, tests, and <code>build.md</code> mapping each acceptance criterion to evidence</td></tr>
+  <tr><td>Build</td><td>builder, on <code>factory/&lt;id&gt;</code></td><td>Code, tests, and <code>build.md</code> mapping each acceptance criterion to evidence. The builder works in the job's own git worktree (by default under <code>.software-factory-worktrees/</code>, next to the project), so your checkout stays on the default branch.</td></tr>
   <tr><td>Verify</td><td>orchestrator</td><td><code>verify.md</code> and <code>branch.diff</code>: the tests run once on a clean copy of the branch. A failure goes back to the builder for one fix before any reviewer starts; reviewers and the approver read this result instead of re-running the suite.</td></tr>
   <tr><td>Review</td><td>reviewers, in parallel</td><td><code>round-N/security.md</code> and <code>code.md</code>; full track also writes <code>ux.md</code> and <code>ui.md</code>. With a domain model, <code>architecture.md</code> as well (always on full; on quick only when triggered). A round is complete only when every expected file exists.</td></tr>
   <tr><td>Triage</td><td>triager</td><td><code>round-N/triage.md</code>. <code>CLEAN</code> goes to approval. <code>PATCH</code> sends the builder back if this is round 1. <code>DECISION</code> asks you. When every reviewer passes with no findings, the orchestrator writes <code>CLEAN</code> itself and the triager does not run.</td></tr>
@@ -360,6 +368,9 @@ claude
   <tr><td><code>/software-factory:factory rework &lt;id&gt; &lt;note&gt;</code></td><td>You want the builder to change course, then be reviewed again</td></tr>
   <tr><td><code>/software-factory:factory signoff &lt;id&gt; [note]</code></td><td>You have checked a job's <code>[sign-off]</code> criteria and want to record that now, while it is still being built</td></tr>
   <tr><td><code>/software-factory:factory retro</code></td><td>You want lessons from finished jobs</td></tr>
+  <tr><td><code>/software-factory:factory intake</code></td><td>You want issues and other outside work collected. <code>intake promote &lt;key&gt;</code> adds one to the backlog, <code>intake dismiss &lt;key&gt;</code> drops it (<a href="#intake">Intake</a>)</td></tr>
+  <tr><td><code>/software-factory:factory release [version]</code></td><td>You want the finished jobs written up, verified and tagged (<a href="#releases">Releases</a>)</td></tr>
+  <tr><td><code>python3 factory/unattended.py run</code></td><td>A shell command, not a slash command: one run with nobody at the keyboard (<a href="#unattended-runs">Unattended runs</a>)</td></tr>
   <tr><td><code>/software-factory:brainstorm [topic]</code></td><td>The idea is still a sentence and you want options before a plan</td></tr>
   <tr><td><code>/software-factory:grill [topic]</code></td><td>You want a plan, idea or spec stress-tested until nothing important is assumed</td></tr>
 </table>
@@ -379,8 +390,55 @@ claude
 <p><b>Keeping it true.</b> <code>doctor</code> reports domain files that are broken, owned paths with no files, tracked source that no context owns, and context files whose owned code has moved ten or more files since their <code>Reviewed-at</code> commit. The dashboard shows a Contexts panel and a context badge on backlog items and job cards.</p>
 <p><b>Commands that touch it.</b> You do not run anything new: <code>plan</code> and <code>document</code> write the model, <code>next</code> and <code>run</code> enforce it, and <code>doctor</code> checks it. Under the hood the orchestrator uses <code>factoryctl plan-check --pass 2A|2|3|DOC</code> to gate each planning pass, <code>factoryctl set 'jobs.&lt;id&gt;.contexts=[...]'</code> to record a job's contexts (checked against the model), and <code>factoryctl scope-check --role builder</code> to enforce ownership.</p>
 
+<h2 id="auto">Automation you can switch on</h2>
+<p>All of this is off until you turn it on in <code>factory/config.json</code> (unattended runs: until you start or schedule one). Init keeps your settings when it upgrades a project.</p>
+
+<h3 id="pr">Deliver by pull request</h3>
+<p>Set <code>delivery.mode</code> to <code>pr</code> (init offers this when <code>origin</code> is on GitHub and <code>gh</code> is signed in). The factory then pushes each approved job, opens a pull request and merges it once your CI checks pass. It tries one fix when CI is red, then parks the job as <code>CI FAIL</code>. A missing check, a required review or a refused merge parks it as <code>NEEDS PR</code> with the link.</p>
+<ul>
+  <li>Factory records reach the default branch in their own pull request.</li>
+  <li>Push your default branch first: the factory refuses to work on top of unpushed code, and job branches start from <code>origin</code>.</li>
+  <li>Your repository must allow merge commits.</li>
+</ul>
+<pre><code>"delivery": {"mode": "pr", "ci_timeout_minutes": 30, "require_checks": true, "check_grace_seconds": 120}</code></pre>
+
+<h3 id="unattended-runs">Unattended runs</h3>
+<p><code>python3 factory/unattended.py run</code> does one <code>/factory run</code> with nobody at the keyboard. Schedule it with cron, or ask init for the GitHub Actions workflow, which needs pull request delivery and two repository secrets that you create (named in the workflow file). Parked jobs wait in the inbox as usual.</p>
+<pre><code>"unattended": {"credential": "subscription", "max_usd": 20, "max_minutes": 240, "notify_command": null}</code></pre>
+<ul>
+  <li>It uses your subscription login unless <code>credential</code> is <code>api_key</code>.</li>
+  <li>It stops at <code>max_usd</code> (an estimate that can overshoot) or <code>max_minutes</code>, and pipes a short JSON summary to <code>notify_command</code> if you set one.</li>
+  <li>A run uses your Claude settings, including an advisor model if you set one, which can be most of the cost. Set <code>CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1</code> to leave it off.</li>
+  <li>A local run needs the plugin installed. Claude's full output is kept in <code>.git/factory-unattended-last.log</code>.</li>
+  <li>On a GitHub runner your own token cannot read check results, so CI is judged by GitHub Actions runs and commit statuses. If another app checks your pull requests, mark that check as required in branch protection. Your project's tests run in the same job as the Claude and GitHub tokens, so run only code you trust.</li>
+</ul>
+
+<h3 id="intake">Intake: work from outside</h3>
+<p>Three things can feed the backlog: open GitHub issues carrying a label (<code>github_issues</code>), your own commands that print one JSON item per line (<code>sources</code>), and follow-ups marked <code>(proposed)</code> (<code>followups</code>). New items wait under <code>factory/intake/</code> until you promote them, from the dashboard or with <code>/factory intake promote &lt;key&gt;</code>. An issue is told when its item is queued, parked, in a pull request and done.</p>
+<pre><code>"intake": {
+  "github_issues": {"enabled": true, "label": "factory", "auto_ready": false},
+  "followups": {"enabled": false, "auto_ready": false},
+  "sources": [{"name": "errors", "command": "./scripts/new-errors.sh", "max_per_pull": 5, "auto_ready": false}]
+}</code></pre>
+<div class="callout warn">With <code>auto_ready</code> true, items join the backlog by themselves (at most 5 issues, 5 follow-ups and, by default, 5 per source command each time) and can become merged code with no one reading them first. Turn it on only for a source you trust. Anyone who may apply the label can then give the factory work, so keep the label out of issue templates.</div>
+
+<h3 id="releases">Releases</h3>
+<p>With <code>"release": {"enabled": true}</code>, <code>/factory release 1.4.0</code> writes a <code>CHANGELOG.md</code> entry for the jobs finished since the last release, runs your tests on that exact commit, merges it (locally, or by pull request) and, only after your yes, creates the tag <code>v1.4.0</code>. <code>version_command</code> can update version numbers in your files; it gets the version in <code>FACTORY_VERSION</code>. In pull request delivery the tag is pushed; in local delivery push it yourself.</p>
+<p><b>The factory never deploys.</b> A template, <code>factory-deploy-staging.yml</code>, deploys a tag to staging with your own commands, smoke tests it and rolls back on failure. Keep production behind a manual approval.</p>
+
+<h3 id="parallel">Parallel jobs</h3>
+<p>Set <code>run.parallel_jobs</code> to 2, 3 or 4 and <code>/factory run</code> builds that many ready items side by side (a "wave"), then records and merges them one at a time. With a domain model only items in different contexts run together. It uses tokens that many times faster, and needs Linux or macOS.</p>
+<ul>
+  <li>When an earlier merge changes what a later job was verified against, that job's branch gets the new code and is verified and approved again (reviewed again too if both changed the same files). A conflict parks it.</li>
+  <li>A wave waits for its slowest job, and no early sign-off is offered.</li>
+  <li>Jobs that change the same lines end with one parked, where one at a time would have built both.</li>
+  <li>Test suites that share a port or a database can fail when two run at once.</li>
+  <li>Do not edit or commit in the project checkout while a wave is running: the scope check parks the job.</li>
+</ul>
+
 <h2 id="files">12. Files you will see</h2>
 <pre><code>CLAUDE.md                     facts agents cannot learn from the code; test command
+CHANGELOG.md                  written by release, if you turn releases on
 docs/
   vision-input.md             the words you typed into /software-factory:factory plan
   brainstorm-log.md           ideas from a brainstorm
@@ -405,7 +463,10 @@ factory/
   board.json                  job stages; changed only by the orchestrator, through factoryctl.py
   factoryctl.py               the state tool: validates every change, refuses rather than guesses
   events.jsonl                append-only history of every stage change (who, when, why)
-  config.json                 your settings: verification commands on or off, run stop rule, where job worktrees live
+  config.json                 your settings: verification, run, worktrees, delivery, unattended, intake, release
+  unattended.py               the unattended runner
+  intake.md  intake/          work collected from issues and your sources, and what was promoted
+  release.json                the release record
   backlog.md                  the queue for next and run (B-ids, [E] epics, depends:)
   inbox.md  inbox.json        parked jobs waiting for you (written by run); inbox.json drives the dashboard buttons
   actions.jsonl               what you clicked on the dashboard; written only by server.py
@@ -421,6 +482,7 @@ factory/
     grill-log.md  answers.md  only when the spec had open decisions, a sign-off or your dashboard answers
     round-1/  security.md  ux.md  ui.md  code.md  triage.md
     round-2/  ...
+    ci.md                   the failing checks, when CI went red on a pull request
 .claude/settings.local.json   the merge permission, if you allowed it at init (not committed)</code></pre>
 <p>The first line of a result file is fixed, so the orchestrator can route without reading the essay underneath:</p>
 <table>
@@ -437,7 +499,7 @@ factory/
 <p>The part after <code>#t=</code> is a token created each time the server starts; the page keeps it for that tab and uses it to queue actions. The server listens on 127.0.0.1 only. If the page is opened without the token, or served with <code>python3 -m http.server</code>, it is read-only and its buttons copy the equivalent command instead.</p>
 <p>The page polls <code>board.json</code> every few seconds. Click a job to open it on its <b>status</b> tab: stage, attempt, its worktree, the commit its tests passed on, anything blocking it, and its full history (every stage change with who made it and why). The <b>Health</b> panel runs the same check as <code>/factory doctor</code> when <code>server.py</code> is running. Columns are the stages: spec, build, verify, review, triage, decision, needs-human, done, cancelled. Each card shows the track and a chip per reviewer (<span class="pass">PASS</span>, <span class="chg">CHANGES</span>, or pending). Amber means the job is waiting on you. Open a card to read the spec, build notes, reviews, triage and decision. Opening <code>dashboard.html</code> as a file will not load the board; it has to be served.</p>
 <p>Above the board you also get: a <b>run banner</b> (state, done/in flight/parked counts, why it stopped, a Resume button), <b>Needs you</b> (parked jobs with clickable options, see <a href="#clicks">Answer from the dashboard</a>), the <b>backlog queue</b> (done, active, ready, waiting, parked, blocked) and <b>epic progress</b>.</p>
-<p>What a click can and cannot do: it can queue exactly four things. It can <b>approve</b> a parked job, <b>rework</b> it with your note, <b>sign off</b> a job's <code>[sign-off]</code> criteria while it builds, or <b>resume</b> a stopped run, and only for a job that is actually waiting on that action. It cannot write <code>board.json</code>, merge, or run anything by itself. The server refuses other hosts and origins and any request without the token, and <code>apply</code> validates again before acting.</p>
+<p>What a click can and cannot do: it can queue exactly five things. It can <b>approve</b> a parked job, <b>rework</b> it with your note, <b>sign off</b> a job's <code>[sign-off]</code> criteria while it builds, <b>add to backlog</b> an intake item, or <b>resume</b> a stopped run, and only for something that is actually waiting on that action. It cannot write <code>board.json</code>, merge, or run anything by itself. The server refuses other hosts and origins and any request without the token, and <code>apply</code> validates again before acting.</p>
 
 <h2 id="role">14. What to keep doing yourself</h2>
 <ul>
@@ -466,6 +528,10 @@ factory/
   <tr><td>A review file never appears</td><td>The round waits until every expected reviewer has written a file. A malformed first line is re-run once.</td></tr>
   <tr><td>The merge fails with a conflict</td><td>Another job changed the same files first. The dashboard flags it on the parked job. Approving still works: your decision is recorded and the job goes back to merge the default branch in and be reviewed again. To do it by hand: <code>/software-factory:factory rework &lt;id&gt; merge the default branch into the branch and keep both sides</code>.</td></tr>
   <tr><td>Parked as <code>MERGE BLOCKED</code></td><td>Your permission settings refused the merge. Run <code>/software-factory:factory approve &lt;id&gt;</code>, or click <b>Merge the approved branch</b> and run <code>apply</code>. To prevent it, re-run <code>/software-factory:init</code> and allow <code>Bash(git merge --no-ff factory/*)</code>, or add that rule with <code>/permissions</code>.</td></tr>
+  <tr><td>Parked as <code>NEEDS PR</code> or <code>CI FAIL</code></td><td>Open the pull request named in the inbox. Give the review it needs or fix the check, then <code>approve &lt;id&gt;</code>; the next <code>run</code> also retries <code>NEEDS PR</code> jobs.</td></tr>
+  <tr><td>“Unpushed code on the default branch”</td><td>Pull request delivery works from <code>origin</code>. Push your commits, then run again.</td></tr>
+  <tr><td>A new issue does not show up in <code>intake</code></td><td>GitHub lists a newly labelled issue a few seconds late. Run <code>intake</code> again.</td></tr>
+  <tr><td>A release stopped half way</td><td>Run <code>/software-factory:factory release</code> again: it continues, or offers to abort while nothing is tagged.</td></tr>
   <tr><td>A brainstorm or grill seems to start over</td><td>It resumes only from a log whose frontmatter says <code>status: open</code>. Check <code>docs/brainstorm-log.md</code> or <code>docs/grill-log.md</code> (for a feature plan, the ones in <code>docs/features/&lt;slug&gt;/</code>). A log marked <code>complete</code> starts a new session.</td></tr>
   <tr><td>Backlog lines read like acceptance criteria (exit codes, formats, long lists)</td><td>Give a note at the pass 3 gate, for example "one short outcome per line", and the pass re-runs. Details belong in the job's spec.</td></tr>
   <tr><td><code>plan</code> says to run <code>document</code> first</td><td>The repo has code but no <code>docs/architecture.md</code> and <code>docs/decisions.md</code>. A feature plan builds on them. Run <code>/software-factory:factory document</code>, then plan again.</td></tr>
@@ -479,7 +545,7 @@ factory/
   <li><a href="upgradepath.html">Upgrade path</a> — moving a part-built project from an older plugin version to the current one and resuming where you left off.</li>
   <li><a href="HowTo-Impeccable.html">Using Impeccable</a> — install the Impeccable design skill in a product repo and use it beside the factory loop.</li>
   <li><code>README.md</code> — install and the command list.</li>
-  <li><code>factory/userguide.html</code> in a project after init — a shorter guide that travels with that project. Init copies it from the plugin templates and does not overwrite it later.</li>
+  <li><code>factory/userguide.html</code> in a project after init — a shorter guide that travels with that project. Init copies it from the plugin templates and refreshes it when you upgrade.</li>
 </ul>
 </main>
 </div>
