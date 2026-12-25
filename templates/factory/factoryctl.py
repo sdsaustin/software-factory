@@ -30,7 +30,7 @@ try:
 except ImportError:  # Windows: no lock; the factory runs one writer at a time there
     fcntl = None
 
-VERSION = "3.0.4"           # plugin version this copy shipped with
+VERSION = "3.0.5"           # plugin version this copy shipped with
 BOARD_VERSION = 2
 CONFIG_VERSION = 1
 

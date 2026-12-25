@@ -39,13 +39,38 @@ th{background:var(--code)}
   <h1>Software Factory User Guide</h1>
   <p class="lead">How to ship features with <code>/factory</code>: a spec, a build, four reviewers, a triage step and an approver, all driven by markdown files.</p>
   <nav>
-    <a href="#idea">The idea</a><a href="#skills">The skills</a><a href="#workflows">Which workflow?</a><a href="#wf-idea">A: from an idea</a><a href="#wf-existing">B: existing code</a><a href="#plan">Planning detail</a><a href="#setup">Setup</a><a href="#loop">The loop</a><a href="#commands">Commands</a>
+    <a href="#lifecycle">Lifecycle</a><a href="#idea">The idea</a><a href="#skills">The skills</a><a href="#workflows">Which workflow?</a><a href="#wf-idea">A: from an idea</a><a href="#wf-existing">B: existing code</a><a href="#plan">Planning detail</a><a href="#setup">Setup</a><a href="#loop">The loop</a><a href="#commands">Commands</a>
     <a href="#example">Worked example</a><a href="#files">Files</a><a href="#agents">Agents</a><a href="#dashboard">Dashboard</a>
     <a href="#human">Your role</a><a href="#tips">Tips</a><a href="#trouble">Troubleshooting</a>
   </nav>
 </header>
 
 <div class="callout"><b>Command names.</b> The factory ships as the <code>software-factory</code> plugin, so commands are namespaced: <code>/software-factory:factory ...</code> and <code>/software-factory:init</code>. Everywhere this guide writes <code>/factory</code>, use the namespaced form if the short one is not recognized.</div>
+<h2 id="lifecycle">The lifecycle at a glance</h2>
+<p>From an idea to a release: what the factory does at each stage, and what you decide.</p>
+<div class="flow">
+  <span class="step">1 Define</span><span class="arrow">→</span>
+  <span class="step">2 Design</span><span class="arrow">→</span>
+  <span class="step">3 Queue</span><span class="arrow">→</span>
+  <span class="step">4 Build and check</span><span class="arrow">→</span>
+  <span class="step">5 Merge</span><span class="arrow">→</span>
+  <span class="step">6 Release</span><span class="arrow">→</span>
+  <span class="step">7 Deploy</span><span class="arrow">→</span>
+  <span class="step">8 Learn</span>
+</div>
+<table>
+  <tr><th>Stage</th><th>What the factory does</th><th>What you do</th></tr>
+  <tr><td><b><a href="#plan">1 Define</a></b></td><td>Brainstorms a vague idea and grills you on the decisions under it</td><td><code>/factory plan &lt;idea&gt;</code>; say who it is for and what is in scope</td></tr>
+  <tr><td><b><a href="#plan">2 Design</a></b></td><td>Proposes the domain model, architecture and epics. On existing code, <code>/factory document</code> records what is there.</td><td>Approve each planning pass, or send notes back</td></tr>
+  <tr><td><b><a href="#intake">3 Queue</a></b></td><td>Writes the backlog in dependency order. Intake (off by default) can add GitHub issues, your own sources and follow-ups.</td><td>Add lines yourself if you like; accept outside items</td></tr>
+  <tr><td><b><a href="#loop">4 Build and check</a></b></td><td>One job per item: spec, build on its own branch, tests, independent review, triage, approval</td><td><code>/factory next</code> or <code>/factory run</code>; answer what a job cannot settle</td></tr>
+  <tr><td><b><a href="#pr">5 Merge</a></b></td><td>Merges an approved job into your default branch, or through a pull request that waits for your CI</td><td>Give the review, if your repository requires one</td></tr>
+  <tr><td><b><a href="#releases">6 Release</a></b></td><td>Off by default. Writes the changelog, tests that exact commit, merges and tags it.</td><td><code>/factory release &lt;version&gt;</code>; say yes before the tag. With local delivery, push the tag yourself.</td></tr>
+  <tr><td><b><a href="#releases">7 Deploy</a></b></td><td><b>Never deploys.</b> An optional template deploys a pushed <code>v</code> tag to staging with your commands and rolls back on failure.</td><td>Your pipeline, and everything about production</td></tr>
+  <tr><td><b>8 Learn</b></td><td>Proposes lessons from finished jobs. A failed staging deploy can come back through an intake source you add.</td><td><code>/factory retro</code>; choose which lessons become rules</td></tr>
+</table>
+<p>Stages 4 and 5 repeat for every backlog item. For one small change, <code>/factory &lt;the change&gt;</code> starts at stage 4. A job that needs you is parked as <code>needs-human</code> with a specific question. The factory does not monitor the running product or handle incidents.</p>
+
 <h2 id="idea">The idea</h2>
 <p>You describe a feature in one line. The factory turns it into a written spec, builds it on its own git branch, has independent reviewers check it, and either merges it or hands it to you with a clear question. You keep the decisions that need judgment; the factory handles the rest.</p>
 <ul>
@@ -158,7 +183,7 @@ th{background:var(--code)}
     For view-only you can still use <code>cd factory &amp;&amp; python3 -m http.server 8000</code>.</li>
 </ol>
 
-<p><b>Merging through pull requests (optional).</b> Set <code>delivery.mode</code> to <code>pr</code> in <code>factory/config.json</code> (init offers this) and the factory pushes each approved job, opens a pull request and merges it once your CI checks pass. It tries one fix when CI is red, then parks the job as <code>CI FAIL</code>. A missing check, a required review or a refused merge parks it as <code>NEEDS PR</code> with the link. The next run delivers it once the review is given, running its tests again first if other work landed meanwhile. Factory records reach the default branch in their own pull request. Push your default branch first: the factory refuses to work on top of unpushed code. Your repository must allow merge commits.</p>
+<p id="pr"><b>Merging through pull requests (optional).</b> Set <code>delivery.mode</code> to <code>pr</code> in <code>factory/config.json</code> (init offers this) and the factory pushes each approved job, opens a pull request and merges it once your CI checks pass. It tries one fix when CI is red, then parks the job as <code>CI FAIL</code>. A missing check, a required review or a refused merge parks it as <code>NEEDS PR</code> with the link. The next run delivers it once the review is given, running its tests again first if other work landed meanwhile. Factory records reach the default branch in their own pull request. Push your default branch first: the factory refuses to work on top of unpushed code. Your repository must allow merge commits.</p>
 <p><b>Running unattended (optional).</b> <code>python3 factory/unattended.py run</code> does one <code>/factory run</code> with nobody at the keyboard: schedule it with cron, or ask init for the GitHub Actions workflow (which needs pull request delivery). It uses your subscription login unless <code>unattended.credential</code> is <code>api_key</code>, stops at <code>max_usd</code> (an estimate that can overshoot) or <code>max_minutes</code>, and pipes a short JSON summary to <code>unattended.notify_command</code> if you set one. Stopping it with Ctrl-C, SIGTERM or by closing its terminal also stops Claude and still reports; this can take a while, and a second Ctrl-C does nothing. Start it with <code>nohup</code> if it should outlive the terminal. Parked jobs wait in the inbox as usual. On a GitHub runner your own token cannot read check results, so CI is judged by GitHub Actions runs and commit statuses; if another service or app checks your pull requests, mark that check as required in branch protection. A run uses your Claude settings, including an advisor model if you set one, which can be most of the cost; set <code>CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1</code> to leave it off. A local run needs the plugin installed. Claude's full output is kept in <code>.git/factory-unattended-last.log</code>.</p>
 
 <h2 id="loop">The loop</h2>
@@ -202,7 +227,7 @@ th{background:var(--code)}
 </table>
 <div class="callout"><b>Round cap.</b> At most two review rounds. If patch items remain after round 2, the approver decides, and will usually escalate. A <code>/factory rework</code> grants two more rounds.</div>
 
-<p><b>Work from outside (optional).</b> <code>intake</code> in <code>factory/config.json</code> can bring three things into the backlog, all off by default: open GitHub issues carrying a label (<code>github_issues</code>), your own commands that print one JSON item per line (<code>sources</code>), and follow-ups marked <code>(proposed)</code> (<code>followups</code>). New items wait under <code>factory/intake/</code> until you promote them, from the dashboard or with <code>/factory intake promote &lt;key&gt;</code>. With <code>auto_ready</code> true they join the backlog by themselves (at most 5 issues at a time) and can become merged code with no one reading them first, so turn it on only for a source you trust.</p>
+<p id="intake"><b>Work from outside (optional).</b> <code>intake</code> in <code>factory/config.json</code> can bring three things into the backlog, all off by default: open GitHub issues carrying a label (<code>github_issues</code>), your own commands that print one JSON item per line (<code>sources</code>), and follow-ups marked <code>(proposed)</code> (<code>followups</code>). New items wait under <code>factory/intake/</code> until you promote them, from the dashboard or with <code>/factory intake promote &lt;key&gt;</code>. With <code>auto_ready</code> true they join the backlog by themselves (at most 5 issues at a time) and can become merged code with no one reading them first, so turn it on only for a source you trust.</p>
 <pre><code>"intake": {
   "github_issues": {"enabled": true, "label": "factory", "auto_ready": false},
   "followups": {"enabled": false, "auto_ready": false},
@@ -212,7 +237,7 @@ th{background:var(--code)}
 <p>For issues: the text is read once, when the issue is first seen (remove and re-apply the label to have it read again, before its job starts), and comments are never read. The issue gets short status comments written by the factory: queued when promoted, the link when a pull request opens, then parked or done. <b>Do not put the label in an issue template</b>: anyone who uses the template would be adding work to your factory.</p>
 
 <p><b>Parallel jobs (optional).</b> Set <code>run.parallel_jobs</code> in <code>factory/config.json</code> to 2, 3 or 4 and <code>/factory run</code> builds that many ready items side by side, then records and merges them one at a time. With a domain model only items in different contexts run together. When an earlier merge changes what a later job was verified against, that job's branch gets the new code and is verified and approved again (reviewed again too if both touched the same files). It uses tokens that many times faster, and needs Linux or macOS.</p>
-<p><b>Releases (optional).</b> With <code>"release": {"enabled": true}</code> in <code>factory/config.json</code>, <code>/factory release 1.4.0</code> writes a <code>CHANGELOG.md</code> entry for the jobs finished since the last release, runs your tests on that exact commit, merges it (locally, or by pull request) and, only after your yes, creates the tag <code>v1.4.0</code>. <code>version_command</code> can update version numbers in your files; it gets the version in <code>FACTORY_VERSION</code>. In pull request delivery the tag is pushed; in local delivery push it yourself.</p>
+<p id="releases"><b>Releases (optional).</b> With <code>"release": {"enabled": true}</code> in <code>factory/config.json</code>, <code>/factory release 1.4.0</code> writes a <code>CHANGELOG.md</code> entry for the jobs finished since the last release, runs your tests on that exact commit, merges it (locally, or by pull request) and, only after your yes, creates the tag <code>v1.4.0</code>. <code>version_command</code> can update version numbers in your files; it gets the version in <code>FACTORY_VERSION</code>. In pull request delivery the tag is pushed; in local delivery push it yourself.</p>
 <p><b>The factory never deploys.</b> A template, <code>factory-deploy-staging.yml</code>, deploys a tag to staging with your own commands, smoke tests it and rolls back if a step fails, runs past its time limit (15 minutes for the deploy and 5 for the smoke test, which you can change) or the run is cancelled; keep production behind a manual approval. To turn a failed staging deploy into work, add an intake source like this one (source commands get an empty <code>HOME</code>, so set <code>GH_TOKEN</code> in the environment):</p>
 <pre><code>{"name": "staging", "command": "gh run list --workflow factory-deploy-staging.yml --status failure --limit 5 --json databaseId,headBranch --jq '.[] | {key: \"deploy-\\(.databaseId)\", title: \"Staging deploy failed for \\(.headBranch)\", severity: \"critical\"} | tojson'"}</code></pre>
 <h2 id="commands">Commands</h2>

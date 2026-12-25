@@ -788,6 +788,7 @@ claude -p "/software-factory:brainstorm …" --plugin-dir $PL                   
 <tr><td>3.0.2</td><td>An unattended run stopped by Ctrl-C, SIGTERM or a closed terminal stops <code>claude</code>, saves, prints its summary and calls <code>notify_command</code>, and exits 1. Further stop signals are ignored from then on, and while <code>notify_command</code> runs.</td></tr>
 <tr><td>3.0.3</td><td>A squash merge on GitHub that put the checkout's own factory state on the default branch (usually the state pull request merged by hand) no longer blocks delivery: the local state is kept. A run verifies a job parked for review again when the default branch has moved, and <code>deliver</code> never offers that for a branch with unreviewed commits.</td></tr>
 <tr><td>3.0.4</td><td>The staging template rolls back a deploy that hangs until the job's time limit or is cancelled, which it skipped before. Deploy and smoke test have their own limits (15 and 5 minutes).</td></tr>
+<tr><td>3.0.5</td><td>Both user guides open with the lifecycle at a glance: each stage, what the factory does and what you decide. No behaviour changes.</td></tr>
 </table>
 
 <h2 id="glossary">17. Glossary</h2>

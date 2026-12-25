@@ -78,6 +78,7 @@ ol>li,ul>li{margin:6px 0}
   <tr><td>3.0.2</td><td>Fix: a stopped unattended run, including one whose terminal is closed, now notifies you and exits 1</td><td>Run init to refresh <code>unattended.py</code>, <code>factoryctl.py</code> and the guide. A copied GitHub Actions workflow keeps its plugin tag until you change <code>ref</code>.</td></tr>
   <tr><td>3.0.3</td><td>Fixes for pull request delivery: a squashed state pull request, and jobs left parked after a required review</td><td>Run init to refresh <code>factoryctl.py</code> and the guide. A copied GitHub Actions workflow keeps its plugin tag until you change <code>ref</code>.</td></tr>
   <tr><td>3.0.4</td><td>Fix: the staging deploy template skipped its rollback when a hung job hit its time limit</td><td><b>If you copied <code>factory-deploy-staging.yml</code>, edit your copy:</b> set <code>if: ${{ (failure() || cancelled()) &amp;&amp; steps.deploy.outcome != 'skipped' }}</code> on the rollback step, and give deploy and smoke test <code>timeout-minutes</code> long enough for your own commands (the template uses 15 and 5), with the job's limit well above their sum. Init does not overwrite your copy; run it to refresh the guide.</td></tr>
+  <tr><td>3.0.5</td><td>The project guide opens with the lifecycle at a glance</td><td>Run init to refresh the guide and <code>factoryctl.py</code>. No behaviour changes. A copied GitHub Actions workflow keeps its plugin tag until you change <code>ref</code>.</td></tr>
 </table>
 
 <h2 id="plugin">1. Update the plugin</h2>
