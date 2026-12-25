@@ -219,6 +219,8 @@ A job may be refreshed this way at most twice, then it runs alone.
 - No job merges with evidence that predates the current default branch.
 - With `parallel_jobs: 1`, existing tests pass unchanged.
 
+As built (3.0.0): jobs run in waves of up to `parallel_jobs`; the outer loop writes nothing while a wave's agents run, then records and merges one job at a time, so the default branch does not move under an agent. `factoryctl` records under `.git/` what it and passed scope checks wrote; a neighbour's file or branch is excused only if it matches that record or an agent of that job that may write it is running. A stale job is refreshed with `factoryctl refresh` and handled alone, so it cannot go stale again. Job numbers are unique, and `ready --batch` picks the wave.
+
 ### FR-7: Spec amendments need approval (limitation L16)
 
 On by default. When a builder proposes a refinement of or deviation from an acceptance criterion, the orchestrator never amends the spec itself: interactively it asks, and headless it parks the job `DECISION` with the current and proposed text.

@@ -30,7 +30,7 @@ try:
 except ImportError:  # Windows: no lock; the factory runs one writer at a time there
     fcntl = None
 
-VERSION = "2.10.0"           # plugin version this copy shipped with
+VERSION = "3.0.0"           # plugin version this copy shipped with
 BOARD_VERSION = 2
 CONFIG_VERSION = 1
 
@@ -71,6 +71,11 @@ PLANNER_PASSES = {
 # Passes that may also write anywhere under docs/domain/ (L1, L2, glossary, ownership).
 PLANNER_DOMAIN_PASSES = ("2A", "DOC", "FEATURE 2")
 TAIL_LINES = 40
+MAX_PARALLEL = 4
+RECORD_KEEP = 20  # digests remembered per file
+# The stage a job is in while an agent of this role works on it.
+ROLE_STAGE = {"spec-writer": "spec", "builder": "build", "reviewers": "review", "triager": "triage",
+              "approver": "decision"}
 DIFF_LIMIT = 3000
 
 JOB_ID = re.compile(r"^\d{3,}-[a-z0-9][a-z0-9-]{0,60}$")
@@ -149,6 +154,53 @@ class Factory:
             finally:
                 fcntl.flock(f, fcntl.LOCK_UN)
 
+    def parallel(self):
+        """True when the project allows more than one job at a time. Never raises: a bad config stops elsewhere."""
+        try:
+            return config_value(self.load_config(), "run.parallel_jobs") > 1
+        except (Refused, TypeError):
+            return False
+
+    def git_common(self):
+        r = self.git("rev-parse", "--git-common-dir", check=False)
+        if r.returncode != 0:
+            return None
+        path = Path(r.stdout.strip())
+        return path if path.is_absolute() else self.root / path
+
+    def records(self):
+        """{files: {path: [digests]}, refs: {name: sha}, taint: n}: what is known to be legitimate."""
+        common = self.git_common()
+        try:
+            data = json.loads((common / "factory-record.json").read_text(encoding="utf-8")) if common else {}
+        except (OSError, ValueError):
+            data = {}
+        return dict({"files": {}, "refs": {}, "taint": 0}, **data)
+
+    def account(self, paths=(), refs=(), taint=False):
+        """Remember the current content of these files and refs. Call with the lock held."""
+        common = self.git_common()
+        if not common or not self.parallel():
+            return
+        data = self.records()
+        for path in paths:
+            path = Path(path)
+            rel = path.resolve().relative_to(self.root).as_posix()
+            seen = [d for d in data["files"].get(rel, []) if d != file_digest(path)]
+            data["files"][rel] = (seen + [file_digest(path)])[-RECORD_KEEP:]
+        for name in refs:
+            data["refs"][name] = self.rev(name)
+        data["taint"] += 1 if taint else 0
+        write_atomic(common / "factory-record.json", json.dumps(data))
+
+    def check_untouched(self, path):
+        """Before rewriting shared state: did something else change it since factoryctl last did?"""
+        if not path.exists() or not self.parallel():
+            return
+        known = self.records()["files"].get(path.relative_to(self.root).as_posix())
+        if known and known[-1] != file_digest(path):
+            self.account(taint=True)
+
     def git(self, *args, check=True, cwd=None):
         r = subprocess.run(["git", *args], cwd=cwd or self.root, capture_output=True, text=True)
         if check and r.returncode != 0:
@@ -198,7 +250,9 @@ class Factory:
         errors = board_errors(board)
         if errors:
             raise Refused("refusing to write an invalid board:\n  " + "\n  ".join(errors))
+        self.check_untouched(self.board_path)
         write_atomic(self.board_path, json.dumps(board, indent=2, ensure_ascii=False) + "\n")
+        self.account([self.board_path])
 
     def events(self):
         """(valid events, problem or None). A truncated last line is reported and skipped."""
@@ -218,6 +272,7 @@ class Factory:
     def append_event(self, event, config=None):
         if config is not None and not config.get("audit", {}).get("events", True):
             return
+        self.check_untouched(self.events_path)
         event = dict({"at": now()}, **event)
         line = json.dumps(event, ensure_ascii=False) + "\n"
         prefix = ""
@@ -230,6 +285,12 @@ class Factory:
             f.write(prefix + line)
             f.flush()
             os.fsync(f.fileno())
+        self.account([self.events_path])
+
+
+def file_digest(path):
+    path = Path(path)
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() and not path.is_symlink() else "gone"
 
 
 def write_atomic(path, text):
@@ -369,6 +430,9 @@ def board_errors(board):
             for k in ("stop_reason", "current", "until"):
                 if run.get(k) is not None and not isinstance(run[k], str):
                     e.append(f"run.{k} must be text or null")
+            active = run.get("active")
+            if active is not None and not (isinstance(active, list) and all(isinstance(a, str) for a in active)):
+                e.append("run.active must be a list of backlog or job ids")
     plan = board.get("plan")
     if plan is not None:
         if not isinstance(plan, dict):
@@ -413,8 +477,8 @@ def config_errors(cfg, root=None):
         ("workspace.root", lambda v: v == "auto" or (isinstance(v, str) and os.path.isabs(v)),
          "must be \"auto\" or an absolute path outside the project"),
         ("workspace.retain_completed", lambda v: isinstance(v, bool), "must be true or false"),
-        ("run.parallel_jobs", lambda v: v == 1 and not isinstance(v, bool),
-         "must be 1 (parallel jobs are reserved for a later version)"),
+        ("run.parallel_jobs", lambda v: isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= MAX_PARALLEL,
+         f"must be a whole number from 1 to {MAX_PARALLEL}"),
         ("run.max_consecutive_failures", lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 1,
          "must be an integer of at least 1"),
         ("verification.run_test", lambda v: isinstance(v, bool), "must be true or false"),
@@ -694,6 +758,12 @@ def cmd_job_new(fac, args):
     board = fac.load_board()
     if any(j.get("id") == args.id for j in board["jobs"]):
         raise Refused(f"job {args.id} already exists")
+    if fac.parallel():
+        number = args.id.split("-", 1)[0]
+        if any(j["id"].split("-", 1)[0] == number for j in board["jobs"]):
+            raise Refused(f"job number {number} is taken: use the next one")
+        if args.item and any(j.get("item") == args.item and j["stage"] != "cancelled" for j in board["jobs"]):
+            raise Refused(f"backlog item {args.item} already has a job")
     job = new_job(args.id, args.title, args.item, args.epic)
     errors = job_errors(job)
     if errors:
@@ -770,6 +840,31 @@ def cmd_set(fac, args):
     return 0
 
 
+def retire_decision(fac, job):
+    """Keep decision.md, but not where `recover` or a merge would read it as a verdict on the current commits."""
+    old = fac.dir / "jobs" / job["id"] / "decision.md"
+    if old.exists():
+        kept = old.with_name(f"decision-before-round-{job['round'] + 1}.md")
+        n = 2
+        while kept.exists():
+            kept, n = old.with_name(f"decision-before-round-{job['round'] + 1}-{n}.md"), n + 1
+        os.replace(old, kept)
+        fac.account([old, kept])
+
+
+def check_merge_was_fresh(fac, job, default):
+    """No job is done on evidence that predates what it was merged into."""
+    head, base = job["evidence"]["verified_commit"], job["evidence"].get("verified_default")
+    merges = fac.git("rev-list", "--parents", "--merges", default).stdout.split("\n")
+    onto = next((p[1] for p in (ln.split() for ln in merges) if len(p) > 2 and p[2] == head), None)
+    if not onto:
+        raise Refused(f"{job['id']}: merge {job['branch']} with `git merge --no-ff`, so what it landed on is on record")
+    moved = code_changes(fac, job["id"], base, onto) if base else []
+    if moved:
+        raise Refused(f"{job['id']}: it was merged onto code it was never verified with ({', '.join(moved[:5])}); "
+                      f"tell the human")
+
+
 def cmd_transition(fac, args):
     board = fac.load_board()
     cfg = fac.load_config()
@@ -814,14 +909,15 @@ def cmd_transition(fac, args):
         job["execution"]["started_at"] = job["execution"]["started_at"] or now()
         job["execution"]["completed_at"] = None
         job["decision"] = None  # an approval never carries over to commits the approver has not seen
-        old = fac.dir / "jobs" / args.id / "decision.md"
-        if old.exists():  # keep it, but not where `recover` would read it as this build's approval
-            os.replace(old, old.with_name(f"decision-before-round-{job['round'] + 1}.md"))
+        retire_decision(fac, job)
         if (job.get("delivery") or {}).get("ci") == "fail":  # counted however the job got back here
             job["delivery"].update(ci="pending", ci_fixes=job["delivery"]["ci_fixes"] + 1)
         # Taken where a human or the spec-writer settled the criteria, never on a patch round or verify fix.
         if src in ("spec", "needs-human"):
             job["criteria"] = criteria_state(fac, args.id)
+    if dst == "verify" and src == "decision" and fac.parallel():
+        job["decision"] = None  # other work may have landed: the approver judges again
+        retire_decision(fac, job)
     if dst == "review":
         fresh, why = freshness(fac, board, job)
         if not fresh:
@@ -860,6 +956,8 @@ def cmd_transition(fac, args):
             merged = bool(pr) and pr["state"] == "MERGED" and pr["headRefOid"] == head
         if not merged:
             raise Refused(f"{args.id}: {job['branch']} is not merged into {default}; merge first")
+        if fac.parallel() and config_value(cfg, "delivery.mode") != "pr":
+            check_merge_was_fresh(fac, job, default)
         board["retro"]["done_since"] += 1
         notes.append(f"retro.done_since is now {board['retro']['done_since']}")
     if dst in ("done", "cancelled"):
@@ -923,6 +1021,7 @@ def cmd_round(fac, args):
     elif findings and all(verdicts[r] == "PASS" and findings[r] == 0 for r in findings):
         write_atomic(triage_path, f"TRIAGE: CLEAN\nOrchestrator: {len(findings)} reviewers PASS with 0 findings; "
                                   f"triager not run.\n")
+        fac.account([triage_path])
         verdicts["triage"] = "CLEAN"
         nxt = "CLEAN (triager not run)"
     else:
@@ -1066,6 +1165,7 @@ def cmd_verify(fac, args):
         jobdir.mkdir(parents=True, exist_ok=True)
         write_atomic(jobdir / "verify.md", "\n".join(lines))
         write_branch_diff(fac, job, default)
+        fac.account([jobdir / "verify.md", jobdir / "branch.diff"])
         job["evidence"].update({"head_commit": head, "verified_commit": head if passed else None, "verified_at": now(),
                                 "verified_default": tip, "tested": mode})
         job["updated"] = now()
@@ -1176,9 +1276,57 @@ def cmd_snapshot(fac, args):
     scope_rules(fac, board, args.role, job, args)  # validates --pass/--feature now, not after the agent ran
     path = _snapshot_path(fac, args.role, job["id"] if job else None)
     path.parent.mkdir(parents=True, exist_ok=True)
-    state = dict(repo_state(fac, job_worktree(job)), role=args.role, job=job["id"] if job else None, taken=now())
+    state = dict(repo_state(fac, job_worktree(job)), role=args.role, job=job["id"] if job else None, taken=now(),
+                 taint=fac.records()["taint"])
     write_atomic(path, json.dumps(state, indent=1, sort_keys=True))
     print(f"snapshot: {args.role}" + (f" for {job['id']}" if job else "") + " (stored under .git, outside the work tree)")
+    return 0
+
+
+def neighbours(fac, board, job):
+    """What other jobs in flight may legitimately have changed while this job's agent ran.
+
+    A file or branch of theirs is excused only if factoryctl or a passed scope check recorded exactly this content,
+    or an agent of theirs that may write it is running right now.
+    """
+    record = fac.records()
+    others = {j["id"]: j for j in board["jobs"]
+              if j["id"] != job["id"] and j["stage"] not in ("done", "cancelled") and not j["execution"].get("blocked")}
+    open_paths, open_branches = set(), set()
+    for jid, other in others.items():
+        for role in ROLES:
+            if ROLE_STAGE.get(role) != other["stage"] or not _snapshot_path(fac, role, jid).exists():
+                continue
+            open_paths |= scope_rules(fac, board, role, other, None)[0]
+            if role == "builder":
+                open_branches.add(f"refs/heads/{other['branch']}")
+
+    def file_ok(p):
+        parts = p.split("/")
+        if len(parts) < 4 or parts[:2] != ["factory", "jobs"] or parts[2] not in others:
+            return p in ("factory/board.json", "factory/events.jsonl") and \
+                record["files"].get(p, [None])[-1] == file_digest(fac.root / p)
+        return p in open_paths or record["files"].get(p, [None])[-1] == file_digest(fac.root / p)
+
+    def ref_ok(ref, sha):
+        theirs = {f"refs/heads/{j['branch']}" for j in others.values()}
+        return ref in theirs and (ref in open_branches or record["refs"].get(ref) == sha)
+
+    return file_ok, ref_ok
+
+
+def cmd_record(fac, args):
+    """The orchestrator wrote files in a job's folder by hand: note them, so another job's check accepts them."""
+    find_job(fac.load_board(), args.id)
+    folder = fac.dir / "jobs" / args.id
+    paths = []
+    for name in args.files:
+        path = (folder / name).resolve()
+        if folder.resolve() not in path.parents or re.search(r"(^|/)(decision|verify)\.md$|(^|/)round-\d+/", name):
+            raise Refused(f"{clean(name, 100)}: only the orchestrator's own files in this job's folder")
+        paths.append(path)
+    fac.account(paths)
+    print(f"{args.id}: recorded {len(paths)} file(s)")
     return 0
 
 
@@ -1196,12 +1344,16 @@ def cmd_scope_check(fac, args):
     def allowed(p):
         return p in exact or (bool(prefixes) and p.startswith(prefixes))
 
+    theirs_file, theirs_ref = (neighbours(fac, board, job) if job and fac.parallel()
+                               else (lambda p: False, lambda ref, sha: False))
     problems = []
+    if fac.parallel() and fac.records()["taint"] != before.get("taint", 0):
+        problems.append("board.json or events.jsonl was changed outside factoryctl")
     bfiles = {k: tuple(v) for k, v in before["files"].items()}
     for p in sorted(set(bfiles) | set(after["files"])):
         if bfiles.get(p) == after["files"].get(p) or p in SCOPE_EXEMPT or p.rsplit("/", 1)[-1] == ".DS_Store":
             continue
-        if not allowed(p):
+        if not allowed(p) and not theirs_file(p):
             was = bfiles.get(p, ("clean", None))[0].strip() or "clean"
             now_ = after["files"].get(p, ("clean", None))[0].strip() or "clean"
             problems.append(f"changed {p} ({'untracked' if now_ == '??' else now_} after {was})")
@@ -1229,7 +1381,8 @@ def cmd_scope_check(fac, args):
                 problems.append(f"changed the job worktree {where}: {', '.join(changed[:8]) or 'its checkout'}")
     own = f"refs/heads/{job['branch']}" if job and args.role == "builder" else None
     for ref in sorted(set(before["refs"]) | set(after["refs"])):
-        if before["refs"].get(ref) != after["refs"].get(ref) and ref != own:
+        if before["refs"].get(ref) != after["refs"].get(ref) and ref != own \
+                and not theirs_ref(ref, after["refs"].get(ref)):
             what = "created" if ref not in before["refs"] else "deleted" if ref not in after["refs"] else "moved"
             problems.append(f"{what} {ref.replace('refs/heads/', 'branch ').replace('refs/tags/', 'tag ')}")
     if own and own in after["refs"] and board.get("default_branch"):
@@ -1244,6 +1397,9 @@ def cmd_scope_check(fac, args):
         context_scope(fac, job, board["default_branch"], problems, notes)
     label = args.role + (f" on {job['id']}" if job else "")
     if not problems:
+        fac.account([fac.root / p for p in (set(bfiles) | set(after["files"])) if allowed(p)] +
+                    ([fac.root / p for p in exact if (fac.root / p).is_file()] if job else []),
+                    refs=[own] if own else [])
         path.unlink()
         fac.append_event({"kind": "scope", "job": job["id"] if job else None, "role": args.role, "result": "ok"}, cfg)
         print(f"scope: ok ({label})")
@@ -1420,6 +1576,8 @@ def cmd_worktree(fac, args):
         else:
             fac.git("worktree", "add", "-b", job["branch"], str(path), default)
         action = "created" if action == "reused" else action
+        if action == "created":
+            fac.account(refs=[f"refs/heads/{job['branch']}"])
     if not ws.get("base_commit"):
         ws["base_commit"] = fac.git("merge-base", default, job["branch"]).stdout.strip()
     _check_base(fac, job)
@@ -1446,6 +1604,53 @@ def cmd_cancel(fac, args):
     return code
 
 
+def cmd_refresh(fac, args):
+    """An approved job's evidence went stale because other work landed: merge that work into the job's branch."""
+    board = fac.load_board()
+    cfg = fac.load_config()
+    job = find_job(board, args.id)
+    default = board.get("default_branch")
+    if job["stage"] != "decision" or job.get("decision") != "APPROVE":
+        raise Refused(f"{args.id}: only an approved job waiting to merge is refreshed")
+    fresh, why = freshness(fac, board, job)
+    if fresh:
+        print(f"{args.id}: still fresh\nNEXT: merge")
+        return 0
+    wt = job_worktree(job)
+    entry = _find_worktree(fac, wt) if wt else None
+    if not entry or entry.get("prunable"):
+        raise Refused(f"{args.id}: its worktree is missing: `worktree create {args.id}` first")
+    if _dirty(fac, wt):
+        raise Refused(f"{args.id}: its worktree has uncommitted changes")
+    # By pull request take what is published: local state commits must not travel with the job.
+    source = f"origin/{default}" if config_value(cfg, "delivery.mode") == "pr" else default
+    base = job["evidence"].get("verified_default")
+    landed = set(code_changes(fac, job["id"], base, fac.rev(default))) if base else set()
+    mine = set(fac.git("diff", "--name-only", f"{default}...{job['branch']}").stdout.split("\n")) - {""}
+    merge = fac.git("merge", "--no-ff", "--no-edit", "--quiet", source, check=False, cwd=wt)
+    if merge.returncode != 0:
+        paths = [p for p in fac.git("diff", "--name-only", "--diff-filter=U", cwd=wt).stdout.split("\n") if p]
+        fac.git("merge", "--abort", check=False, cwd=wt)
+        print(f"{args.id}: conflicts with {default}\n"
+              f"NEXT: park VERIFY FAIL: conflicts with {default}: {', '.join(paths[:8]) or clean(merge.stderr, 160)}")
+        return 0
+    overlap = sorted(landed & mine)
+    job["decision"] = None
+    retire_decision(fac, job)
+    job["refreshes"] = job.get("refreshes", 0) + 1
+    job["stage"], job["updated"] = "verify", now()
+    fac.save_board(board)
+    fac.account(refs=[f"refs/heads/{job['branch']}"])
+    fac.append_event({"kind": "transition", "job": job["id"], "from": "decision", "to": "verify",
+                      "reason": clean(f"refreshed from {default}" + (f", both changed {', '.join(overlap)}" if overlap
+                                                                     else "")), "round": job["round"],
+                      "attempt": job["execution"]["attempt"]}, cfg)
+    then = "a new review round, then the approver" if overlap else "the approver"
+    print(f"{args.id}: merged {default} into {job['branch']}" +
+          (f"; both changed {', '.join(overlap[:8])}" if overlap else "") + f"\nNEXT: verify, then {then}")
+    return 0
+
+
 def cmd_recover(fac, args):
     board = fac.load_board()
     cfg = fac.load_config()
@@ -1456,7 +1661,8 @@ def cmd_recover(fac, args):
         return 0
     doubts = []
     run = board.get("run") or {}
-    if run.get("status") == "running" and run.get("current") in (jid, job.get("item")):
+    if run.get("status") == "running" and {jid, job.get("item")} & \
+            {run.get("current"), *(run.get("active") or [])} - {None}:
         doubts.append("a run is marked running with this job in flight")
     events, _ = fac.events()
     last = next((e for e in reversed(events) if e.get("job") == jid), None)
@@ -1994,9 +2200,35 @@ def readiness(fac, board):
     return [(i, *status(i["id"])) for i in items]
 
 
+def batch(fac, rows, limit):
+    """READY items that may run side by side: one per context when there is a domain model."""
+    ready = sorted((r[0] for r in rows if r[1] == "READY"), key=lambda i: "[critical]" not in i["text"])
+    if not has_domain(fac):
+        return ready[:limit]
+    picked, used = [], set()
+    for item in ready:
+        alone = item["ctx"] in (None, PLATFORM)
+        if alone and not picked:
+            return [item]
+        if not alone and item["ctx"] not in used and len(picked) < limit:
+            picked.append(item)
+            used.add(item["ctx"])
+    return picked
+
+
 def cmd_ready(fac, args):
     board = fac.load_board()
     rows = readiness(fac, board)
+    if args.batch is not None:
+        allowed = config_value(fac.load_config(), "run.parallel_jobs")
+        if allowed > 1 and fcntl is None:
+            raise Refused("this system has no file locking: set run.parallel_jobs to 1")
+        picked = batch(fac, rows, max(0, min(args.batch, allowed)))
+        for item in picked:
+            print(f"{item['id']} {item['text']}")
+        if not picked:
+            print("none")
+        return 0 if picked else 1
     if args.first:
         ready = [r for r in rows if r[1] == "READY"]
         first = next((r for r in ready if "[critical]" in r[0]["text"]), ready[0] if ready else None)
@@ -3444,6 +3676,13 @@ def cmd_doctor(fac, args):
         pending = [a for a in queued if isinstance(a, dict) and a.get("id") not in applied]
         if pending:
             add("WARN", f"{len(pending)} dashboard action(s) pending", "/software-factory:factory apply")
+        if fac.parallel() and fcntl is None:
+            add("FAIL", "run.parallel_jobs is above 1 but this system has no file locking",
+                "set run.parallel_jobs to 1 in factory/config.json")
+        run = board.get("run") or {}
+        if run.get("active") and run.get("status") != "running":
+            add("WARN", f"jobs of a wave are left over: {', '.join(run['active'])}",
+                "/software-factory:factory run resume")
         try:
             record = release_record(fac)
         except Refused as e:
@@ -3469,7 +3708,7 @@ def cmd_doctor(fac, args):
 
 # Commands that write and finish quickly run entirely under the lock; `verify` takes it only to record its result.
 LOCKED = {"job-new", "set", "transition", "round", "snapshot", "scope-check", "worktree", "recover", "cancel",
-          "event", "migrate"}
+          "event", "migrate", "refresh", "record"}
 
 
 def main(argv=None):
@@ -3546,6 +3785,12 @@ def main(argv=None):
     p.add_argument("id")
     p = sub.add_parser("ready", help="backlog items and why each is or is not ready (read-only)")
     p.add_argument("--first", action="store_true")
+    p.add_argument("--batch", type=int, help="up to this many items that may run side by side")
+    p = sub.add_parser("refresh", help="merge what landed since a job was verified into its branch")
+    p.add_argument("id")
+    p = sub.add_parser("record", help="note files the orchestrator wrote in a job's folder (parallel runs)")
+    p.add_argument("id")
+    p.add_argument("files", nargs="+")
     p = sub.add_parser("event", help="record a failure or note for a job")
     p.add_argument("id")
     p.add_argument("--kind", required=True, choices=["agent-failure", "dispatch-failure", "note"])
@@ -3561,7 +3806,7 @@ def main(argv=None):
             fac.load_config()  # an invalid config stops every command with a field-specific message
         if args.cmd == "deliver":
             args.wait = max(0, min(args.wait, 540))  # a foreground command is cut off at ten minutes
-        if args.cmd == "worktree" and args.action == "create" \
+        if (args.cmd == "refresh" or args.cmd == "worktree" and args.action == "create") \
                 and config_value(fac.load_config(), "delivery.mode") == "pr":
             fetch_default(fac, fac.load_board().get("default_branch"))  # network, so before taking the lock
         with fac.locked() if args.cmd in LOCKED else contextlib.nullcontext():

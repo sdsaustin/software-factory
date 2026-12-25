@@ -73,6 +73,7 @@ ol>li,ul>li{margin:6px 0}
   <tr><td>2.9.0</td><td>Intake: GitHub issues, your own source commands and proposed follow-ups can feed the backlog</td><td>Run init to refresh <code>factoryctl.py</code>, <code>unattended.py</code>, <code>server.py</code>, the dashboard and <code>config.json</code>. Every source is off until you turn it on. A GitHub Actions workflow you copied earlier keeps its plugin tag: change <code>ref</code> to <code>v2.9.0</code> once that tag exists, and give the token Issues read/write if you turn issue intake on.</td></tr>
   <tr><td>2.9.1</td><td>Issue comments are posted while the job runs: queued at promotion, the link when the pull request opens</td><td>Run init to refresh <code>factoryctl.py</code>. A copied GitHub Actions workflow keeps its plugin tag: change <code>ref</code> to <code>v2.9.1</code> once that tag exists.</td></tr>
   <tr><td>2.10.0</td><td>Releases: changelog, verification and a tag for finished jobs; a staging deploy template</td><td>Run init to refresh <code>factoryctl.py</code>, the dashboard, the guide and <code>config.json</code>. Releases are off until <code>release.enabled</code> is true.</td></tr>
+  <tr><td>3.0.0</td><td>Parallel jobs: up to four backlog items built side by side</td><td>Run init to refresh <code>factoryctl.py</code>, the dashboard and the guide. Nothing changes until you raise <code>run.parallel_jobs</code> above 1. A copied GitHub Actions workflow keeps its plugin tag until you change <code>ref</code>.</td></tr>
 </table>
 
 <h2 id="plugin">1. Update the plugin</h2>

@@ -4,6 +4,8 @@
 
 The OUTER loop: work through the whole backlog and involve the human only when required. State lives on disk (`board.json` `run`, `backlog.md`, `inbox.md`), so a crashed or restarted run resumes with `/factory run resume`. Preconditions: Preflight, a non-empty backlog, no plan in progress (`plan` missing or its status `done`; a backlog the human wrote by hand needs no plan), and a working test command, unless the first READY item is the scaffold or test-harness job that establishes it.
 
+**Parallel**: if `factory/config.json` `run.parallel_jobs` is above 1, read `parallel.md` too before doing anything: it changes how jobs are picked, run and recorded.
+
 **Unattended** (`--unattended`, added by `factory/unattended.py`): nobody can answer. Never ask a question and never offer the grill or `run resume` at the end. `run resume` here needs no confirmation: the wrapper's lock is it, so no other runner is working. Everything that would need the human parks or goes in the inbox and the final report.
 
 A run never releases or tags, even when the backlog is done: that is `/factory release`, asked for by the human.

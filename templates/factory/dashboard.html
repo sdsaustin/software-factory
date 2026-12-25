@@ -173,6 +173,7 @@ function renderRun(b,items,jobs){
   else if(plan) h+=`<div class="reason empty"><b>Planning${plan.feature?" "+esc(plan.feature):""}:</b> pass ${esc(plan.pass)} of 3 (${esc(String(plan.status).replace(/-/g," "))}). Continue with /factory plan.</div>`;
   else if(!run&&!total) h+=`<div class="reason empty">No backlog yet. Run /factory plan.</div>`;
   else if(status==="idle"&&total) h+=`<div class="reason empty">No run active. Start one with /factory run.</div>`;
+  if(run&&(run.active||[]).length)h+=`<div class="dep">In flight: ${run.active.map(esc).join(", ")}</div>`;
   h+=runExtras(run);$("run").innerHTML=h;
   $("run").classList.toggle("alert",status==="stopped");
 }

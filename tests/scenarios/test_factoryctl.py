@@ -320,7 +320,7 @@ def test_config_validation(fx):
     path = repo / "factory" / "config.json"
     good = read_json(path)
     for patch, message in [
-        ({"run": {"parallel_jobs": 2, "max_consecutive_failures": 2}}, "run.parallel_jobs: must be 1"),
+        ({"run": {"parallel_jobs": 5, "max_consecutive_failures": 2}}, "run.parallel_jobs: must be a whole number"),
         ({"verification": {"run_test": "yes", "run_lint": True, "run_build": True}}, "verification.run_test"),
         ({"workspace": {"mode": "cursor", "root": "auto", "retain_completed": False}}, "workspace.mode"),
         ({"workspace": {"mode": "worktree", "root": str(repo / "wt"), "retain_completed": False}},
