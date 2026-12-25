@@ -36,6 +36,32 @@ class NotStarted(Exception):
     pass
 
 
+class Interrupted(BaseException):
+    """Ctrl-C, SIGTERM or a closed terminal: stop claude, then still save and report."""
+
+
+STOP_SIGNALS = [getattr(signal, n) for n in ("SIGINT", "SIGTERM", "SIGHUP") if hasattr(signal, n)]
+
+
+def say(text, stream=None):
+    stream = stream or sys.stdout
+    try:
+        print(text, file=stream, flush=True)
+    except OSError:  # the terminal is gone: the run must still get as far as notify_command
+        os.dup2(os.open(os.devnull, os.O_WRONLY), stream.fileno())
+
+
+def ignore_stop_signals():
+    """Once is enough (CI sends SIGINT and then SIGTERM): a second one must not cut the report short."""
+    for sig in STOP_SIGNALS:
+        signal.signal(sig, signal.SIG_IGN)
+
+
+def interrupted(signum, frame):
+    ignore_stop_signals()
+    raise Interrupted()
+
+
 def on_ci(env):
     return str(env.get("CI", "")).lower() in ("1", "true") or env.get("GITHUB_ACTIONS") == "true"
 
@@ -229,9 +255,9 @@ def notify(fac, command, summary, env):
         r = subprocess.run(command, shell=True, cwd=fac.root, env=env, input=json.dumps(summary) + "\n",
                            capture_output=True, text=True, timeout=60)
         if r.returncode != 0:
-            print(f"notify_command exited {r.returncode}", file=sys.stderr)
+            say(f"notify_command exited {r.returncode}", sys.stderr)
     except (OSError, subprocess.TimeoutExpired) as e:
-        print(f"notify_command failed: {type(e).__name__}", file=sys.stderr)
+        say(f"notify_command failed: {type(e).__name__}", sys.stderr)
 
 
 def judge(started_before, board, code, result, timed_out, settings):
@@ -257,12 +283,12 @@ def pull_intake(fac):
     """Collect new work before deciding whether there is anything to run; the keys of new critical items."""
     code, out = factory_ctl(fac, "intake", "pull", "--timeout", str(SOURCE_TIMEOUT_SECONDS))
     if code != 0:  # intake never stops a run
-        print(f"intake: {ctl.clean(out, 200)}", file=sys.stderr)
+        say(f"intake: {ctl.clean(out, 200)}", sys.stderr)
         return []
     lines = out.splitlines()
     for line in lines:
         if line.startswith("SKIPPED"):
-            print(f"intake: {line}", file=sys.stderr)
+            say(f"intake: {line}", sys.stderr)
     return [ln.split(" ", 1)[1] for ln in lines if ln.startswith("CRITICAL ")]
 
 
@@ -271,13 +297,13 @@ def report_back(fac, env):
     code, out = factory_ctl(fac, "intake", "sync")
     for line in out.splitlines():
         if code != 0 or line.startswith("SKIPPED"):
-            print(f"intake: {ctl.clean(line, 200)}", file=sys.stderr)
+            say(f"intake: {ctl.clean(line, 200)}", sys.stderr)
     try:
         saved = save(fac, env)
     except (ctl.Refused, ctl.CannotRun) as e:
         saved = [f"state not saved: {ctl.clean(e, 200)}"]
     for problem in saved:
-        print(problem, file=sys.stderr)
+        say(problem, sys.stderr)
     return saved
 
 
@@ -314,7 +340,7 @@ def run(fac, plugin_dir, env, notify_command=None):
         return 0, dict(summarize(board, board, {}), status="nothing to do", **({"not_saved": len(saved)} if saved else {}))
     command, argv = build_command(settings, board, plugin_dir)
     started_before = (board.get("run") or {}).get("started")
-    print(f"starting: {command} (cap {settings['max_usd']} USD, {settings['max_minutes']} minutes)", flush=True)
+    say(f"starting: {command} (cap {settings['max_usd']} USD, {settings['max_minutes']} minutes)")
     result, why, saved = {}, "interrupted", []
     after = board
     try:
@@ -324,6 +350,9 @@ def run(fac, plugin_dir, env, notify_command=None):
         ctl.write_atomic(git_path(fac, "factory-unattended-last.log"), f"{out}\n{err}\nexit {code}\n")
         after = fac.load_board()
         why = judge(started_before, after, code, result, timed_out, settings)
+    except Interrupted:  # why still says so
+        say("interrupted: claude is stopped; saving and reporting", sys.stderr)
+        after = fac.load_board()
     finally:
         saved = report_back(fac, env)
     summary = summarize(board, after, result)
@@ -346,16 +375,16 @@ def main(argv=None):
     fac = ctl.Factory(args.dir)
     env = dict(os.environ)
 
-    def interrupted(signum, frame):
-        raise SystemExit(128 + signum)
-    signal.signal(signal.SIGTERM, interrupted)
+    for sig in STOP_SIGNALS:
+        if signal.getsignal(sig) != signal.SIG_IGN:  # whoever started us chose that: nohup, or `&` in a script
+            signal.signal(sig, interrupted)
 
     command = None
     try:
         lock = take_lock(fac)  # noqa: F841  held while this process lives
         if args.cmd == "save":
             problems = save(fac, env)
-            print("\n".join(problems) or "saved")
+            say("\n".join(problems) or "saved")
             return 1 if problems else 0
         command = ctl.config_value(fac.load_config(), "unattended.notify_command")  # as it was before the run
         code, summary = run(fac, args.plugin_dir, env, command)
@@ -363,7 +392,10 @@ def main(argv=None):
         code, summary = 2, {"status": "not started", "reason": str(e)}
     except (ctl.Refused, ctl.CannotRun) as e:
         code, summary = 2, {"status": "not started", "reason": ctl.clean(e, 300)}
-    print(json.dumps(summary))
+    except Interrupted:  # before claude started, or while its result was being reported
+        code, summary = 1, {"status": "failed", "reason": "interrupted"}
+    ignore_stop_signals()
+    say(json.dumps(summary))
     if command:
         notify(fac, command, summary, env)
     return code

@@ -2,6 +2,8 @@
 import json
 import os
 import shutil
+import signal
+import subprocess
 import sys
 import time
 
@@ -296,3 +298,140 @@ def test_a_runner_keeps_what_it_collected_when_there_is_nothing_to_run(fx):
     assert _calls(fake) == [] and "not_saved" not in summary, r.stderr
     origin = fx.root / "origin.git"
     assert "errors-e1" in fx.git(origin, "show", "main:factory/intake/index.json")
+
+
+def _stop_the_wrapper(fx, repo, sig, ready):
+    """Signal a running wrapper once `ready` exists; (exit code, output, summary)."""
+    p = subprocess.Popen([sys.executable, str(repo / "factory" / "unattended.py"), "run"], cwd=repo, env=fx.env,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
+                         preexec_fn=lambda: signal.signal(sig, signal.SIG_DFL))
+    try:
+        end = time.time() + 60
+        while not (ready.exists() and ready.read_text().strip()):
+            assert p.poll() is None and time.time() < end, "the wrapper never got that far"
+            time.sleep(0.1)
+        p.send_signal(sig)
+        out, err = p.communicate(timeout=60)
+    finally:
+        if p.poll() is None:
+            p.kill()
+    lines = out.strip().splitlines()
+    return p.returncode, out + err, json.loads(lines[-1]) if lines and lines[-1].startswith("{") else None
+
+
+def _gone(pid):
+    try:
+        os.kill(pid, 0)
+        return False
+    except ProcessLookupError:
+        return True
+
+
+def _stopped_mid_job(fx, sig):
+    repo, fake = _setup(fx, {"steps": ["midjob", "sleep"]})
+    code, output, summary = _stop_the_wrapper(fx, repo, sig, fake / "pid")
+    assert code == 1 and summary, (code, output)
+    assert summary["status"] == "failed" and summary["reason"] == "interrupted", summary
+    assert json.loads((fx.root / "notified.json").read_text()) == summary
+    assert _gone(int((fake / "pid").read_text())), "claude outlived the wrapper"
+
+
+def test_a_terminated_run_still_reports(fx):
+    _stopped_mid_job(fx, signal.SIGTERM)
+
+
+def test_a_run_stopped_with_ctrl_c_still_reports(fx):
+    _stopped_mid_job(fx, signal.SIGINT)
+
+
+def test_a_stop_before_claude_starts_still_reports(fx):
+    marker = fx.root / "pulling"
+    repo, fake = _setup(fx)
+    path = repo / "factory" / "config.json"
+    cfg = read_json(path)
+    cfg["intake"]["sources"] = [{"name": "slow", "command": f"echo 1 > '{marker}'; exec sleep 20"}]
+    write_json(path, cfg)
+    fx.git(repo, "commit", "-qam", "factory: slow source")
+    code, output, summary = _stop_the_wrapper(fx, repo, signal.SIGTERM, marker)
+    assert code == 1 and summary == {"status": "failed", "reason": "interrupted"}, (code, output)
+    assert json.loads((fx.root / "notified.json").read_text()) == summary and not _calls(fake)
+
+
+def _wait_for(p, ready):
+    end = time.time() + 60
+    while not (ready.exists() and ready.read_text().strip()):
+        assert p.poll() is None and time.time() < end, "the wrapper never got that far"
+        time.sleep(0.1)
+
+
+def _start(fx, repo, **options):
+    return subprocess.Popen([sys.executable, str(repo / "factory" / "unattended.py"), "run"], cwd=repo, env=fx.env,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, **options)
+
+
+def test_a_closed_terminal_stops_claude_and_still_notifies(fx):
+    repo, fake = _setup(fx, {"steps": ["midjob", "sleep"]})
+    p = _start(fx, repo)
+    try:
+        _wait_for(p, fake / "pid")
+        p.stdout.close()  # as when the terminal goes: nothing written from here on arrives
+        p.stderr.close()
+        p.send_signal(signal.SIGHUP)
+        code = p.wait(timeout=60)
+    finally:
+        if p.poll() is None:
+            p.kill()
+    assert code == 1, code
+    assert json.loads((fx.root / "notified.json").read_text())["reason"] == "interrupted"
+    assert _gone(int((fake / "pid").read_text())), "claude outlived the wrapper"
+
+
+def _ignored_signal_stays_ignored(fx, sig):
+    repo, fake = _setup(fx, {"steps": ["midjob", "sleep"]})
+    p = _start(fx, repo, preexec_fn=lambda: signal.signal(sig, signal.SIG_IGN))
+    try:
+        _wait_for(p, fake / "pid")
+        p.send_signal(sig)
+        time.sleep(1)
+        assert p.poll() is None and not _gone(int((fake / "pid").read_text())), "an ignored signal stopped the run"
+        p.send_signal(signal.SIGTERM)
+        p.communicate(timeout=60)
+    finally:
+        if p.poll() is None:
+            p.kill()
+    assert p.returncode == 1
+
+
+def test_nohup_still_protects_a_run(fx):
+    _ignored_signal_stays_ignored(fx, signal.SIGHUP)
+
+
+def test_a_run_started_in_the_background_of_a_script_ignores_ctrl_c(fx):
+    _ignored_signal_stays_ignored(fx, signal.SIGINT)
+
+
+def test_closing_a_real_terminal_reports_the_run(fx):
+    import fcntl
+    import pty
+    import termios
+    repo, fake = _setup(fx, {"steps": ["midjob", "sleep"]})
+    master, slave = pty.openpty()
+
+    def own_terminal():
+        signal.signal(signal.SIGHUP, signal.SIG_DFL)
+        os.setsid()
+        fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+    p = subprocess.Popen([sys.executable, str(repo / "factory" / "unattended.py"), "run"], cwd=repo, env=fx.env,
+                         stdin=slave, stdout=slave, stderr=slave, preexec_fn=own_terminal)
+    os.close(slave)
+    try:
+        _wait_for(p, fake / "pid")
+        os.close(master)  # the window is closed: the kernel sends the hangup
+        code = p.wait(timeout=60)
+    finally:
+        if p.poll() is None:
+            p.kill()
+    assert code == 1, code
+    assert json.loads((fx.root / "notified.json").read_text())["reason"] == "interrupted"
+    assert _gone(int((fake / "pid").read_text())), "claude outlived the wrapper"

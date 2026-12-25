@@ -407,7 +407,7 @@ claude
 <pre><code>"unattended": {"credential": "subscription", "max_usd": 20, "max_minutes": 240, "notify_command": null}</code></pre>
 <ul>
   <li>It uses your subscription login unless <code>credential</code> is <code>api_key</code>.</li>
-  <li>It stops at <code>max_usd</code> (an estimate that can overshoot) or <code>max_minutes</code>, and pipes a short JSON summary to <code>notify_command</code> if you set one.</li>
+  <li>It stops at <code>max_usd</code> (an estimate that can overshoot) or <code>max_minutes</code>, and pipes a short JSON summary to <code>notify_command</code> if you set one, also when you stop it with Ctrl-C, SIGTERM or by closing its terminal (start it with <code>nohup</code> if it should outlive the terminal). A second Ctrl-C does nothing while it saves and reports. Nothing can report a run that is killed outright or a machine that loses power.</li>
   <li>A run uses your Claude settings, including an advisor model if you set one, which can be most of the cost. Set <code>CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1</code> to leave it off.</li>
   <li>A local run needs the plugin installed. Claude's full output is kept in <code>.git/factory-unattended-last.log</code>.</li>
   <li>On a GitHub runner your own token cannot read check results, so CI is judged by GitHub Actions runs and commit statuses. If another app checks your pull requests, mark that check as required in branch protection. Your project's tests run in the same job as the Claude and GitHub tokens, so run only code you trust.</li>
