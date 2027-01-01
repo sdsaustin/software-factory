@@ -105,6 +105,7 @@ def claude_env(settings, env):
         raise NotStarted("unattended.credential is api_key but ANTHROPIC_API_KEY is not set")
     # The default ten-minute wait can end a run before its subagents have finished.
     env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"] = str(settings["max_minutes"] * 60000)
+    env["FACTORY_UNATTENDED"] = "1"  # factoryctl then takes "the human decided" only from the human's own action
     return env
 
 

@@ -51,7 +51,8 @@ REASONS = ["DECISION", "ESCALATE", "SIGN-OFF", "VERIFY FAIL", "MERGE BLOCKED", "
 REVIEWERS = ["security", "ux", "ui", "code", "architecture"]
 REVIEW_VERDICTS = {"PASS", "CHANGES", "pending", "N/A"}
 TRIAGE_VERDICTS = {"CLEAN", "PATCH", "DECISION", "pending"}
-DECISIONS = {None, "APPROVE", "APPROVE (human)", "ESCALATE"}
+APPROVED = ("APPROVE", "APPROVE (human)", "APPROVE (deputy)")  # what lets a job merge
+DECISIONS = {None, "ESCALATE", *APPROVED}
 STATE_PATHS = ("factory/", "docs/", "CLAUDE.md")
 PLATFORM_ID = "_platform"
 CTX_ID_RE = r"_platform|[a-z][a-z0-9-]*"
@@ -85,8 +86,12 @@ CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 SECRET = re.compile(r"(?i)\b(api[_-]?key|token|secret|password|passwd|authorization)\b(\s*[=:]\s*|\s+)(\S+)")
 SECRET_KEY = re.compile(r"(?i)(secret|token|password|passwd|api[_-]?key|credential|private[_-]?key)")
 
+FOCUSES = ("demo", "mvp", "hardened-mvp", "production")
+MANDATE = "docs/mandate.md"
+
 DEFAULT_CONFIG = {
     "version": CONFIG_VERSION,
+    "focus": None,
     "workspace": {"mode": "worktree", "root": "auto", "retain_completed": False},
     "run": {"parallel_jobs": 1, "max_consecutive_failures": 2},
     "verification": {"run_test": True, "run_lint": True, "run_build": True},
@@ -97,6 +102,7 @@ DEFAULT_CONFIG = {
                "followups": {"enabled": False, "auto_ready": False},
                "sources": []},
     "release": {"enabled": False, "version_command": None},
+    "autopilot": {"enabled": False},
 }
 SOURCE_NAME = re.compile(r"^[a-z][a-z0-9_]{0,30}$")  # no hyphen: `<source>-<id>` splits one way only
 RESERVED_SOURCES = ("github", "followups")
@@ -498,6 +504,9 @@ def config_errors(cfg, root=None):
          "must be an integer of at least 1"),
         ("unattended.notify_command", lambda v: v is None or (isinstance(v, str) and v.strip()),
          "must be null or a command"),
+        ("focus", lambda v: v is None or v in FOCUSES, "must be null or one of " + ", ".join(FOCUSES)),
+        ("autopilot", lambda v: isinstance(v, dict), "must be an object"),
+        ("autopilot.enabled", lambda v: isinstance(v, bool), "must be true or false"),
         ("release", lambda v: isinstance(v, dict), "must be an object"),
         ("release.enabled", lambda v: isinstance(v, bool), "must be true or false"),
         ("release.version_command", lambda v: v is None or (isinstance(v, str) and v.strip()),
@@ -565,7 +574,250 @@ def config_value(cfg, path):
     return dflt if cur is None else cur
 
 
-# ---------------------------------------------------------------- helpers
+# ---------------------------------------------------------------- mandate and autopilot
+
+def read_mandate(fac):
+    """The lines of docs/mandate.md that code reads, or None when there is no mandate.
+    `Budget (USD): 50` caps the project's whole autopilot spend; `## Must reach me` lists what the deputy leaves."""
+    path = fac.root / MANDATE
+    if not path.is_file():
+        return None
+    text = path.read_text(encoding="utf-8", errors="replace")
+    budgets = re.findall(r"^Budget \(USD\):[ \t]*(.*?)[ \t]*$", text, re.M)
+    budget = None
+    if len(budgets) == 1 and re.fullmatch(r"\d+(\.\d+)?", budgets[0]) and float(budgets[0]) > 0:
+        budget = float(budgets[0])
+    section = re.search(r"^## Must reach me[ \t]*\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+    items = [ln[2:].strip() for ln in (section.group(1).splitlines() if section else []) if ln.startswith("- ")]
+    return {"budget": budget, "must_reach": items, "text": text}
+
+
+def autopilot_problems(fac, cfg):
+    """Why autopilot may not start, each as (problem, fix). Empty when it may."""
+    out = []
+    if not config_value(cfg, "focus"):
+        out.append(("no focus is set", "set focus in factory/config.json to one of " + ", ".join(FOCUSES)))
+    if config_value(cfg, "delivery.mode") != "local":
+        out.append(("autopilot merges locally only and delivery.mode is pr", "set delivery.mode to local"))
+    mandate = read_mandate(fac)
+    if mandate is None:
+        out.append((f"{MANDATE} is missing", "/software-factory:factory autopilot"))
+    elif mandate["budget"] is None:
+        out.append((f"{MANDATE} needs exactly one line `Budget (USD): <number above 0>`", f"edit {MANDATE}"))
+    return out
+
+
+# Added lines that only a human may let through, whatever the approver or the deputy says. A backstop for the
+# common cases: a spec declares the rest on its `Needs human:` line.
+MUST_REACH_DIFF = (
+    ("destructive data change", re.compile(r"(?i)\b(drop\s+(table|column|database|schema)|truncate\s+table)\b"
+                                           r"|\bdelete\s+from\s+[\w.\"`]+\s*(;|[\"')]|$)")),
+    ("secret in the code", re.compile(r"AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+                                      r"|\bsk-[A-Za-z0-9_-]{20,}|\bgh[pousr]_[A-Za-z0-9]{36,}")),
+)
+DEPUTY_REWORK_ONLY = ("VERIFY FAIL", "CI FAIL", "AGENT FAILURE")
+DEPUTY_MAY_APPROVE = ("ESCALATE", "DECISION")  # every other reason stays with the human
+
+
+def job_blockers(fac, board, job):
+    """Why only a human may approve this job (empty: nothing does)."""
+    folder = fac.dir / "jobs" / job["id"]
+    spec = (folder / "spec.md").read_text(encoding="utf-8", errors="replace") if (folder / "spec.md").is_file() else ""
+    out = []
+    human = "\n".join(re.findall(r"^## Human amendments[^\n]*\n(.*?)(?=^## |\Z)", spec, re.M | re.S))
+    for line in spec.splitlines():
+        if line.rstrip().endswith("[sign-off]"):
+            ac = re.match(r"\s*[-*]?\s*(AC\d+)\b", line)
+            if not ac or not re.search(rf"\b{ac.group(1)}\b", human):
+                out.append(f"sign-off needed: {ac.group(1) if ac else clean(line, 60)}")
+    declared = re.search(r"^Needs human:[ \t]*(.*?)[ \t]*$", spec, re.M)
+    if declared and declared.group(1).lower() not in ("", "none"):
+        out.append(f"the spec says it needs the human: {clean(declared.group(1), 80)}")
+    default = board.get("default_branch")
+    if default and fac.rev(job["branch"]):
+        diff = fac.git("diff", "-U0", f"{default}...{job['branch']}", check=False)
+        if diff.returncode != 0:
+            out.append("the diff cannot be read")
+        name = ""
+        for line in diff.stdout.split("\n"):
+            if line.startswith("+++ "):
+                name = line[6:]
+            elif line.startswith("+") and not SECONDARY.search(name):
+                out += [f"{what} in {name}" for what, pattern in MUST_REACH_DIFF if pattern.search(line[1:])]
+    return list(dict.fromkeys(out))
+
+
+def park_reason(fac, job):
+    """Why the job is, or was last, waiting for someone."""
+    if job.get("parked_reason"):
+        return job["parked_reason"]
+    for e in reversed(fac.events()[0]):
+        if e.get("job") == job["id"] and e.get("to") == "needs-human":
+            return str(e.get("reason") or "")
+    return ""
+
+
+def deputy_refusal(focus, reason, action, blockers=()):
+    """None when the deputy may take this action on a job parked for `reason`, else why not. The driver asks
+    this before it queues anything; `transition` and `set` ask it again before they apply it."""
+    if focus not in FOCUSES:
+        return "no focus is set"
+    if focus == "production":
+        return "in production focus the deputy only recommends"
+    if action not in ("approve", "rework"):
+        return f"the deputy may not {action}"
+    code = next((r for r in REASONS if reason.upper().startswith(r + ":")), None)
+    if code in DEPUTY_REWORK_ONLY:
+        return None if action == "rework" else f"after {code} the deputy may only send the job back"
+    if code not in DEPUTY_MAY_APPROVE:
+        return f"{code or 'this job'} is for the human"
+    if "criterion change proposed" in reason.lower() and focus not in ("demo", "mvp"):
+        return f"a criterion change is for the human in {focus} focus"
+    if action == "approve":
+        if "sign-off needed" in reason.lower():
+            return "a sign-off is for the human"
+        if blockers:
+            return blockers[0]
+    return None
+
+
+def queued_actions(fac):
+    """(every record in actions.jsonl, ids already applied)."""
+    records, done = [], set()
+    try:
+        for line in (fac.dir / "actions.jsonl").read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                rec = json.loads(line)
+                if isinstance(rec, dict):
+                    records.append(rec)
+    except FileNotFoundError:
+        pass
+    except ValueError as e:
+        raise Refused(f"factory/actions.jsonl is not valid ({e})")
+    try:
+        applied = json.loads((fac.dir / "actions-applied.json").read_text(encoding="utf-8"))
+        done = {a.get("id") for a in applied.get("applied", [])}
+    except FileNotFoundError:
+        pass
+    except (ValueError, AttributeError) as e:
+        raise Refused(f"factory/actions-applied.json is not valid ({e})")
+    return records, done
+
+
+def unattended_session():
+    return os.environ.get("FACTORY_UNATTENDED") == "1"
+
+
+def check_decision(fac, cfg, board, job, value):
+    """Who may write each verdict on the board."""
+    autopilot = config_value(cfg, "autopilot.enabled")
+    if value not in APPROVED or (value == "APPROVE" and not autopilot):
+        return
+    records, done = queued_actions(fac)
+    pending = [r for r in records if r.get("id") not in done and r.get("job") == job["id"]]
+    deputy = [r for r in pending if r.get("by") == "deputy"]
+    if value == "APPROVE":
+        blockers = job_blockers(fac, board, job)
+        if blockers:
+            raise Refused(f"{job['id']}: only the human may approve it ({blockers[0]}); park it: "
+                          f"transition {job['id']} needs-human --reason \"ESCALATE: {blockers[0]}\"")
+    elif value == "APPROVE (human)":
+        if deputy:
+            raise Refused(f"{job['id']}: the pending action is the deputy's; record APPROVE (deputy)")
+        if autopilot and unattended_session() and not any(r.get("type") == "approve" for r in pending):
+            raise Refused(f"{job['id']}: nobody is at the keyboard and the human queued no approval")
+    else:
+        if not autopilot:
+            raise Refused("APPROVE (deputy) needs autopilot.enabled")
+        if not any(r.get("type") == "approve" for r in deputy):
+            raise Refused(f"{job['id']}: the deputy queued no approval")
+        why = deputy_refusal(config_value(cfg, "focus"), park_reason(fac, job), "approve", job_blockers(fac, board, job))
+        if why:
+            raise Refused(f"{job['id']}: the deputy may not approve it: {why}")
+
+
+# ---------------------------------------------------------------- focus rules
+
+FOCUS_RULES = {
+    "demo": {
+        "all": "Build a demo: one happy path, fake or seeded auth and data. No production hardening.",
+        "planner": "Plan one happy path only. Skip the domain pass. Keep the backlog to what the demo shows.",
+        "spec-writer": "Write criteria for the happy path only. Do not turn hardening for untrusted input into criteria.",
+        "reviewers": "A finding is high only if it breaks the demo. Also report any committed secret or destructive data change.",
+        "triager": "Patch only high findings that break the demo. Route every other one `defer` with a reason starting `focus:`.",
+        "approver": "Deferred `focus:` items do not block. Escalate only what breaks the demo or needs the human.",
+    },
+    "mvp": {
+        "all": "Build an MVP: Musts only, basic but real auth and data.",
+        "planner": "Plan the Musts only.",
+        "spec-writer": "Write criteria for the Musts. Add hardening only where real user data or access is at stake.",
+        "reviewers": "Rate severity by what a first real user would hit.",
+        "triager": "Patch high findings. Route medium and low ones `defer` with a reason starting `focus:`.",
+        "approver": "Deferred `focus:` items do not block.",
+    },
+    "hardened-mvp": {
+        "all": "Build a minimal releasable product: Musts and their failure paths, proper authorization and validation.",
+        "planner": "Plan the Musts and their failure paths.",
+        "spec-writer": "Include failure paths, authorization and input validation as criteria.",
+        "reviewers": "Treat missing authorization or validation as at least medium.",
+        "triager": "Patch medium and high findings. Route low ones `defer` with a reason starting `focus:`.",
+        "approver": "Deferred `focus:` items do not block.",
+    },
+    "production": {
+        "all": "Build for production: full scope, with auditing, limits and migrations.",
+        "planner": "Plan the full scope, including operations and migrations.",
+        "spec-writer": "Include auditing, limits, migrations and failure paths as criteria.",
+        "reviewers": "Report operational gaps (logging, limits, migrations, recovery) as findings.",
+        "triager": "Patch medium and high findings and operational gaps. Any other finding is a `patch` or a `decision`, never a `focus:` deferral.",
+        "approver": "Escalate anything uncertain. Nothing is deferred for focus.",
+    },
+}
+FOCUS_ROLES = ("planner", "spec-writer", "builder", "reviewers", "triager", "approver")
+
+
+def focus_block(fac, cfg, role):
+    """The text the orchestrator appends to an agent's prompt; empty when no focus is set."""
+    focus = config_value(cfg, "focus")
+    if not focus:
+        return ""
+    rules = FOCUS_RULES[focus]
+    lines = [f"FOCUS: {focus}. Where these rules differ from your usual ones, these win.", rules["all"]]
+    if role in rules:
+        lines.append(rules[role])
+    if role == "spec-writer" and focus != "production":
+        lines.append("List each thing you leave out for focus under `## Deferred by focus`, one `- ` bullet each.")
+    if role in ("spec-writer", "builder"):
+        lines.append("If the job changes real data destructively, needs a real secret or spends money, the spec says so "
+                     "on a line `Needs human: <destructive-data|secrets|spending>`; otherwise no such line.")
+    if (fac.root / MANDATE).is_file():
+        lines.append(f"Read {MANDATE}: the human's goal, must-haves and what they do not care about.")
+    return "\n".join(lines)
+
+
+def cmd_focus(fac, args):
+    block = focus_block(fac, fac.load_config(), args.role)
+    print(block or "FOCUS: none")
+    return 0
+
+
+def deferred_by_focus(folder):
+    """What this job left out on purpose: the spec's list and the triage rows routed `defer` for focus."""
+    out = []
+    spec = folder / "spec.md"
+    if spec.is_file():
+        section = re.search(r"^## Deferred by focus[ \t]*\n(.*?)(?=^## |\Z)",
+                            spec.read_text(encoding="utf-8", errors="replace"), re.M | re.S)
+        out += [f"spec.md: {ln[2:].strip()}" for ln in (section.group(1).splitlines() if section else [])
+                if ln.startswith("- ")]
+    for triage in sorted(folder.glob("round-*/triage.md")):
+        for line in triage.read_text(encoding="utf-8", errors="replace").splitlines():
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            if line.strip().startswith("|") and "defer" in cells and cells[-1].lower().startswith("focus:"):
+                out.append(f"{triage.relative_to(folder).as_posix()}: {' | '.join(cells)}")
+    return out
+
+
+# ---------------------------------------------------------------- files
 
 def find_job(board, job_id):
     for job in board["jobs"]:
@@ -648,6 +900,9 @@ def expected_reviewers(job, fac=None, board=None):
     the full track, and on quick only when architecture_triggers() finds a reason."""
     track = job.get("track")
     domain = fac is not None and has_domain(fac)
+    focus = config_value(fac.load_config(), "focus") if fac is not None else None
+    if focus:
+        return focus_reviewers(focus, job, fac, board)
     if track == "full":
         run = [r for r in REVIEWERS if r not in job.get("skip_reviewers", []) and (r != "architecture" or domain)]
     else:
@@ -655,6 +910,57 @@ def expected_reviewers(job, fac=None, board=None):
         if domain and architecture_triggers(fac, board, job):
             run.append("architecture")
     return [r for r in REVIEWERS if r in run]
+
+
+def focus_reviewers(focus, job, fac, board):
+    """With a focus set, it and not the track picks the reviewers. The spec's track and reviewer lines only say
+    whether the change has a user-facing surface."""
+    if job.get("track") == "full":
+        asked = [r for r in ("ux", "ui") if r not in job.get("skip_reviewers", [])]
+    else:
+        asked = [r for r in ("ux", "ui") if r in job.get("extra_reviewers", [])]
+    domain = has_domain(fac)
+    if focus == "production":
+        run = ["security", "ux", "ui", "code"] + (["architecture"] if domain else [])
+    elif focus == "hardened-mvp":
+        run = ["security", "code"] + asked
+        if domain and (job.get("track") == "full" or architecture_triggers(fac, board, job)):
+            run.append("architecture")
+    elif focus == "mvp":
+        run = ["code"] + [r for r in asked if r == "ux"]
+        if security_trigger(fac, board, job):
+            run.append("security")
+    else:
+        run = ["code"]
+    return [r for r in REVIEWERS if r in run]
+
+
+# What makes an mvp job need the security reviewer: where it changes, or what the added lines do.
+SENSITIVE_PATH = re.compile(r"(?i)(auth|login|session|passw|token|crypt|secret|permission|account|user|upload|api|route"
+                            r"|handler|server|request|middleware|migration|model|\.sql$|\.env)")
+SENSITIVE_LINE = re.compile(r"(?i)(passw|token|secret|auth|cookie|session|email|request\.|req\.|params|query|input\("
+                            r"|sys\.argv|environ|subprocess|os\.system|eval\(|exec\(|pickle|yaml\.load|innerHTML"
+                            r"|\bopen\(|\bfetch\(|http|socket|\bSELECT\b|\bINSERT\b|\bUPDATE\b|\bDELETE\b)")
+
+
+def security_trigger(fac, board, job):
+    """Why an mvp job gets the security reviewer (empty list: skip it). Fails closed on an unreadable diff."""
+    default = (board or {}).get("default_branch")
+    if not default or not fac.rev(job["branch"]):
+        return ["the diff cannot be read"]
+    diff = fac.git("diff", "-U0", f"{default}...{job['branch']}", check=False)
+    if diff.returncode != 0:
+        return ["the diff cannot be read"]
+    name = ""
+    for line in diff.stdout.split("\n"):
+        if line.startswith("diff --git "):
+            name = line.rsplit(" b/", 1)[-1]
+            if not SECONDARY.search(name) and SENSITIVE_PATH.search(name):
+                return [f"{name} changed"]
+        elif line.startswith("+") and not line.startswith("+++") and not SECONDARY.search(name) \
+                and SENSITIVE_LINE.search(line[1:]):
+            return [f"{name} handles auth, user data or outside input"]
+    return []
 
 
 def architecture_triggers(fac, board, job):
@@ -820,6 +1126,8 @@ def cmd_set(fac, args):
             else:
                 raise Refused(f"cannot add {value!r} to {m.group(1)}")
         else:
+            if path[0] == "jobs" and key == "decision":
+                check_decision(fac, fac.load_config(), board, target, value)
             target[key] = value
     known = None
     for jid in touched:
@@ -886,6 +1194,23 @@ def cmd_transition(fac, args):
         raise Refused(f"{args.id}: {src} -> {dst} is not allowed (from {src}: {allowed})")
     reason = clean(args.reason)
     notes = []
+    actor = args.actor
+    records = queued_actions(fac)[0] if args.action_id or actor == "deputy" else []
+    record = next((r for r in records if args.action_id and r.get("id") == args.action_id), None)
+    if record and record.get("by") == "deputy":
+        if not config_value(cfg, "autopilot.enabled"):
+            raise Refused("this action is the deputy's and autopilot.enabled is off")
+        actor = "deputy"  # whatever the caller passed: a deputy's decision is never logged as the human's
+        if src == "needs-human" and dst != "needs-human":
+            why = deputy_refusal(config_value(cfg, "focus"), park_reason(fac, job),
+                                 "rework" if dst in ("spec", "build") else "approve",
+                                 () if dst in ("spec", "build") else job_blockers(fac, board, job))
+            if why:
+                raise Refused(f"{args.id}: the deputy may not do this: {why}")
+    elif actor == "deputy":
+        raise Refused("--actor deputy needs the --action-id of a deputy action")
+    elif actor == "human" and not record and unattended_session() and config_value(cfg, "autopilot.enabled"):
+        raise Refused("nobody is at the keyboard: --actor human needs the --action-id of the human's action")
     blocked = job["execution"].get("blocked")
     if blocked and src != "needs-human" and dst not in ("needs-human", "cancelled"):
         raise Refused(f"{args.id} is blocked ({blocked}); park it: transition {args.id} needs-human "
@@ -919,6 +1244,8 @@ def cmd_transition(fac, args):
         job["decision"] = None  # other work may have landed: the approver judges again
         retire_decision(fac, job)
     if dst == "review":
+        if config_value(cfg, "focus"):
+            notes.append(f"focus {config_value(cfg, 'focus')} picks the reviewers")
         fresh, why = freshness(fac, board, job)
         if not fresh:
             raise Refused(f"{args.id}: cannot start a review without passing verification of the current head: {why}")
@@ -926,7 +1253,7 @@ def cmd_transition(fac, args):
         run = expected_reviewers(job, fac, board)
         job["reviews"][str(job["round"])] = dict({r: ("pending" if r in run else "N/A") for r in REVIEWERS
                                                   if r != "architecture" or has_domain(fac)}, triage="pending")
-        if "architecture" in run and job.get("track") != "full":
+        if "architecture" in run and job.get("track") != "full" and not config_value(cfg, "focus"):
             notes.append("architecture reviewer runs on this quick job: " + "; ".join(architecture_triggers(fac, board, job)))
         (fac.dir / "jobs" / args.id / f"round-{job['round']}").mkdir(parents=True, exist_ok=True)
         notes.append(f"round {job['round']}: spawn {', '.join('reviewer-' + r for r in run)} in parallel")
@@ -935,7 +1262,7 @@ def cmd_transition(fac, args):
         if not fresh:
             raise Refused(f"{args.id}: evidence is stale ({why}); transition to verify and verify again first")
         # From needs-human the human has just answered, so their decision stands.
-        if src != "needs-human":
+        if src != "needs-human" or actor == "deputy":
             was, is_ = job.get("criteria"), criteria_state(fac, args.id)
             if not was:
                 notes.append("no acceptance criteria on record for this job; change check skipped")
@@ -945,8 +1272,8 @@ def cmd_transition(fac, args):
                 raise Refused(f"{args.id}: the spec's acceptance criteria {what} since the build started; park it: "
                               f"transition {args.id} needs-human --reason \"DECISION: ...\"")
     if dst == "done":
-        if job.get("decision") not in ("APPROVE", "APPROVE (human)"):
-            raise Refused(f"{args.id}: done needs decision APPROVE or APPROVE (human), not {job.get('decision')!r}")
+        if job.get("decision") not in APPROVED:
+            raise Refused(f"{args.id}: done needs decision {' or '.join(APPROVED)}, not {job.get('decision')!r}")
         head, default = fac.rev(job["branch"]), board.get("default_branch")
         if not head or job["evidence"].get("verified_commit") != head:
             raise Refused(f"{args.id}: the merged branch head was not the verified commit")
@@ -968,7 +1295,7 @@ def cmd_transition(fac, args):
     fac.save_board(board)
     fac.append_event({"kind": "transition", "job": args.id, "from": src, "to": dst, "reason": reason,
                       "round": job["round"], "attempt": job["execution"]["attempt"],
-                      "evidence": args.evidence, "action_id": args.action_id, "actor": args.actor}, cfg)
+                      "evidence": args.evidence, "action_id": args.action_id, "actor": actor}, cfg)
     print(f"{args.id}: {src} -> {dst}")
     for n in notes:
         print(f"  {n}")
@@ -2269,6 +2596,8 @@ def cmd_followups(fac, args):
                     for m in [re.fullmatch(r"round-(\d+)", d.name)] if m)
     files = [d / f"{r}.md" for _, d in rounds for r in REVIEWERS] + [folder / "decision.md"]
     found = 0
+    for item in deferred_by_focus(folder):
+        print(f"HARDEN {item}")
     for path in files:
         if not path.is_file():
             continue
@@ -2587,7 +2916,7 @@ def cmd_deliver(fac, args):
 def _deliver_step(fac, cfg, job_id):
     board = fac.load_board()
     job = find_job(board, job_id)
-    if job["stage"] not in ("decision", "needs-human") or job.get("decision") not in ("APPROVE", "APPROVE (human)"):
+    if job["stage"] not in ("decision", "needs-human") or job.get("decision") not in APPROVED:
         raise Refused(f"{job_id} is in {job['stage']} with decision {job.get('decision')!r}: only an approved job "
                       f"is delivered")
     default = board.get("default_branch")
@@ -3646,6 +3975,18 @@ def cmd_doctor(fac, args):
     except Refused as e:
         if "intake/index.json" in str(e):
             add("FAIL", str(e), "restore factory/intake/index.json from git")
+    try:
+        cfg = fac.load_config()
+        if config_value(cfg, "autopilot.enabled"):
+            problems = autopilot_problems(fac, cfg)
+            for what, fix in problems:
+                add("FAIL", f"autopilot is on but {what}", fix)
+            if not problems:
+                add("ok", f"autopilot: focus {config_value(cfg, 'focus')}, mandate and budget found")
+            if not (fac.dir / "autopilot.py").exists():
+                add("WARN", "factory/autopilot.py missing", "run /software-factory:init")
+    except Refused:
+        pass  # already reported above
     inside = fac.git("rev-parse", "--is-inside-work-tree", check=False)
     if inside.returncode != 0:
         add("FAIL", "not a git repository", "git init")
@@ -3784,7 +4125,7 @@ def main(argv=None):
     p.add_argument("--reason", required=True)
     p.add_argument("--evidence")
     p.add_argument("--action-id")
-    p.add_argument("--actor", choices=["orchestrator", "human"], default="orchestrator")
+    p.add_argument("--actor", choices=["orchestrator", "human", "deputy"], default="orchestrator")
     p = sub.add_parser("round", help="record the current round's review and triage files; say what comes next")
     p.add_argument("id")
     p = sub.add_parser("followups", help="what the job's reviewers and approver deferred (read-only)")
@@ -3835,6 +4176,8 @@ def main(argv=None):
     p.add_argument("action", choices=["pull", "promote", "dismiss", "list", "sync"])
     p.add_argument("key", nargs="?")
     p.add_argument("--timeout", type=int, default=1800, help="seconds per source command")
+    p = sub.add_parser("focus", help="the focus rules to add to an agent's prompt (read-only)")
+    p.add_argument("--role", required=True, choices=FOCUS_ROLES)
     p = sub.add_parser("fresh", help="exit 0 if the job's verification still holds")
     p.add_argument("id")
     p = sub.add_parser("ready", help="backlog items and why each is or is not ready (read-only)")

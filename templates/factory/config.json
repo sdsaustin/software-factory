@@ -1,5 +1,6 @@
 {
   "version": 1,
+  "focus": null,
   "workspace": {
     "mode": "worktree",
     "root": "auto",
@@ -44,5 +45,8 @@
   "release": {
     "enabled": false,
     "version_command": null
+  },
+  "autopilot": {
+    "enabled": false
   }
 }
