@@ -385,3 +385,71 @@ def test_the_instructions_keep_the_deputy_apart(fx):
         assert needle in apply_md, needle
     assert "plan --unattended" in plan_md and "awaiting-approval" in plan_md
     assert "tools: Read, Glob, Grep\n" in (REPO / "agents" / "deputy.md").read_text()
+
+
+def test_leaving_the_human_queue_unattended_takes_a_queued_decision(fx):
+    repo = parked_job(fx, focus="production")
+    fx.env["FACTORY_UNATTENDED"] = "1"
+    for stage in ("build", "verify", "decision"):
+        assert "no queued action" in refused(fx, repo, "transition", JOB, stage, "--reason", "x"), stage
+    assert "stage decision only" in refused(fx, repo, "set", f"jobs.{JOB}.decision=APPROVE")
+    refused(fx, repo, "cancel", JOB, "--reason", "x")
+    queue(repo, kind="rework")  # the deputy's, which production never applies
+    assert "only recommends" in refused(fx, repo, "transition", JOB, "build", "--reason", "x")
+    queue(repo, kind="rework", by=None, aid="h1")
+    fx.ctl(repo, "transition", JOB, "build", "--reason", "the human said so", "--action-id", "h1", "--actor", "human")
+
+
+def test_without_autopilot_a_bad_action_line_changes_nothing(fx):
+    repo = parked_job(fx)
+    configure(repo, None, autopilot=False)
+    (repo / "factory" / "actions.jsonl").write_text("not json\n")
+    fx.ctl(repo, *approve_as("human"))
+    fx.ctl(repo, "transition", JOB, "build", "--reason", "x", "--action-id", "z", "--actor", "human")
+
+
+def test_an_unattended_session_never_tags_a_release(fx):
+    repo = toy_project(fx)
+    configure(repo, "demo", autopilot=True)
+    path = repo / "factory" / "config.json"
+    write_json(path, dict(read_json(path), release={"enabled": True, "version_command": None}))
+    fx.env["FACTORY_UNATTENDED"] = "1"
+    r = fx.ctl(repo, "release", "tag", "--confirmed", check=False)
+    assert r.returncode == 1 and "always the human's" in r.stderr, r.stderr
+
+
+def test_only_a_recorded_sign_off_counts(fx):
+    fc = load_module(FACTORY_TEMPLATES, "factoryctl.py")
+    spec = "# T\n## Acceptance criteria\nAC1: legal agrees [sign-off]\n## Human amendments (x)\n"
+    for text, clear in (("rework AC1 again\n", False), ("AC1 is met: signed off on 2027-01-01\n", True)):
+        fx2 = Fixture("autopilot-signoff", fx.options)
+        repo = parked_job(fx2, spec=spec + text)
+        blockers = fc.job_blockers(fc.Factory(repo / "factory"), board(repo), job(repo))
+        assert (not blockers) is clear, (text, blockers)
+        fx2.cleanup()
+
+
+QUESTIONS = [{"id": 1, "text": "Which form?", "options": [{"key": "a", "label": "lower", "then": "rework"},
+                                                        {"key": "b", "label": "as is", "then": "approve"}]}]
+
+
+def test_the_deputy_answers_open_questions(fx):
+    for reply, queued_types in ((answer("answer", answers={"1": "a"}), ["rework"]),
+                                (answer("answer", answers={"1": "b"}), ["approve"]),
+                                (answer("answer", answers={"1": "a"}, mandate_line=""), []),
+                                (answer("answer", answers="a"), []),
+                                (answer("answer"), [])):
+        fx2 = Fixture("autopilot-questions", fx.options)
+        repo, _ = autopilot(fx2, deputy=[reply], reason="DECISION: which form", steps=["finish"])
+        write_json(repo / "factory" / "inbox.json", {"entries": [{"job": JOB, "reason": "DECISION", "questions": QUESTIONS}]})
+        drive(fx2, repo)
+        assert [r["type"] for r in queued(repo)] == queued_types, (reply, queued_types)
+        fx2.cleanup()
+
+
+def test_a_plan_sent_back_twice_is_yours(fx):
+    repo, fake = autopilot(fx, deputy=[answer("rework", note="fewer epics")])
+    fx.ctl(repo, "transition", JOB, "cancelled", "--reason", "only the plan")
+    fx.ctl(repo, "set", 'plan={"mode":"product","pass":3,"status":"awaiting-approval"}')
+    code, report = drive(fx, repo)
+    assert code == 0 and len(calls(fake)) == 2 and "plan" in report["waiting_for_you"], report

@@ -628,7 +628,7 @@ def job_blockers(fac, board, job):
     for line in spec.splitlines():
         if line.rstrip().endswith("[sign-off]"):
             ac = re.match(r"\s*[-*]?\s*(AC\d+)\b", line)
-            if not ac or not re.search(rf"\b{ac.group(1)}\b", human):
+            if not ac or not re.search(rf"\b{ac.group(1)} is met\b", human):
                 out.append(f"sign-off needed: {ac.group(1) if ac else clean(line, 60)}")
     declared = re.search(r"^Needs human:[ \t]*(.*?)[ \t]*$", spec, re.M)
     if declared and declared.group(1).lower() not in ("", "none"):
@@ -681,13 +681,18 @@ def deputy_refusal(focus, reason, action, blockers=()):
     return None
 
 
-def queued_actions(fac):
-    """(every record in actions.jsonl, ids already applied)."""
+def queued_actions(fac, strict=True):
+    """(every record in actions.jsonl, ids already applied). Without `strict`, an unreadable line is skipped."""
     records, done = [], set()
     try:
         for line in (fac.dir / "actions.jsonl").read_text(encoding="utf-8").splitlines():
             if line.strip():
-                rec = json.loads(line)
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    if strict:
+                        raise
+                    continue
                 if isinstance(rec, dict):
                     records.append(rec)
     except FileNotFoundError:
@@ -700,7 +705,8 @@ def queued_actions(fac):
     except FileNotFoundError:
         pass
     except (ValueError, AttributeError) as e:
-        raise Refused(f"factory/actions-applied.json is not valid ({e})")
+        if strict:
+            raise Refused(f"factory/actions-applied.json is not valid ({e})")
     return records, done
 
 
@@ -711,7 +717,11 @@ def unattended_session():
 def check_decision(fac, cfg, board, job, value):
     """Who may write each verdict on the board."""
     autopilot = config_value(cfg, "autopilot.enabled")
-    if value not in APPROVED or (value == "APPROVE" and not autopilot):
+    if value not in APPROVED:
+        return
+    if not autopilot:
+        if value == "APPROVE (deputy)":
+            raise Refused("APPROVE (deputy) needs autopilot.enabled")
         return
     records, done = queued_actions(fac)
     pending = [r for r in records if r.get("id") not in done and r.get("job") == job["id"]]
@@ -721,14 +731,14 @@ def check_decision(fac, cfg, board, job, value):
         if blockers:
             raise Refused(f"{job['id']}: only the human may approve it ({blockers[0]}); park it: "
                           f"transition {job['id']} needs-human --reason \"ESCALATE: {blockers[0]}\"")
+        if job["stage"] != "decision":
+            raise Refused(f"{job['id']}: APPROVE is the approver's verdict, recorded in stage decision only")
     elif value == "APPROVE (human)":
         if deputy:
             raise Refused(f"{job['id']}: the pending action is the deputy's; record APPROVE (deputy)")
-        if autopilot and unattended_session() and not any(r.get("type") == "approve" for r in pending):
+        if unattended_session() and not any(r.get("type") == "approve" for r in pending):
             raise Refused(f"{job['id']}: nobody is at the keyboard and the human queued no approval")
     else:
-        if not autopilot:
-            raise Refused("APPROVE (deputy) needs autopilot.enabled")
         if not any(r.get("type") == "approve" for r in deputy):
             raise Refused(f"{job['id']}: the deputy queued no approval")
         why = deputy_refusal(config_value(cfg, "focus"), park_reason(fac, job), "approve", job_blockers(fac, board, job))
@@ -1218,8 +1228,16 @@ def cmd_transition(fac, args):
     reason = clean(args.reason)
     notes = []
     actor = args.actor
-    records = queued_actions(fac)[0] if args.action_id or actor == "deputy" else []
+    autopilot = config_value(cfg, "autopilot.enabled")
+    records, done = queued_actions(fac, strict=autopilot) if args.action_id or autopilot else ([], set())
     record = next((r for r in records if args.action_id and r.get("id") == args.action_id), None)
+    if autopilot and unattended_session() and src == "needs-human" and dst not in ("needs-human", "cancelled"):
+        # Leaving the queue for a human takes someone's decision: the one named, or one waiting for this job.
+        if not record:
+            record = next((r for r in reversed(records) if r.get("job") == args.id and r.get("id") not in done), None)
+        fits = {"approve": ("verify", "decision", "done", "build"), "rework": ("spec", "build", "verify")}
+        if not record or record.get("job") != args.id or dst not in fits.get(record.get("type"), ()):
+            raise Refused(f"{args.id}: nobody is at the keyboard and no queued action moves it to {dst}")
     if record and record.get("by") == "deputy":
         if not config_value(cfg, "autopilot.enabled"):
             raise Refused("this action is the deputy's and autopilot.enabled is off")
@@ -1232,7 +1250,7 @@ def cmd_transition(fac, args):
                 raise Refused(f"{args.id}: the deputy may not do this: {why}")
     elif actor == "deputy":
         raise Refused("--actor deputy needs the --action-id of a deputy action")
-    elif actor == "human" and not record and unattended_session() and config_value(cfg, "autopilot.enabled"):
+    elif actor == "human" and not record and unattended_session() and autopilot:
         raise Refused("nobody is at the keyboard: --actor human needs the --action-id of the human's action")
     blocked = job["execution"].get("blocked")
     if blocked and src != "needs-human" and dst not in ("needs-human", "cancelled"):
@@ -1941,6 +1959,8 @@ def cmd_worktree(fac, args):
 
 
 def cmd_cancel(fac, args):
+    if config_value(fac.load_config(), "autopilot.enabled") and unattended_session() and not args.action_id:
+        raise Refused("nobody is at the keyboard: only the human cancels a job")
     board = fac.load_board()
     job = find_job(board, args.id)
     args.stage, args.evidence, args.action_id, args.actor = "cancelled", None, args.action_id, "human"
@@ -3761,6 +3781,8 @@ def release_deliver(fac, cfg, args):
 
 
 def release_tag(fac, cfg, args):
+    if config_value(cfg, "autopilot.enabled") and unattended_session():
+        raise Refused("nobody is at the keyboard: a release tag is always the human's")
     record = release_record(fac)
     if not record or record["status"] != "merged":
         raise Refused("there is no merged release to tag" + (f" ({record['status']})" if record else ""))

@@ -25,4 +25,5 @@ Every agent reads this file and `factory/learnings.md` before starting, plus `do
 `docs/decisions.md` and `docs/epics.md` when they exist (produced by `/software-factory:factory plan` or `document`); feature plans keep
 their own files in `docs/features/<slug>/`, linked from their epics. Specs and builds must
 not contradict `docs/decisions.md`; if one must change, say so in `spec.md` under Open decisions.
+When `docs/mandate.md` exists, read it too: the human's goal, must-haves and what they do not care about. Only the human changes it.
 User guide: `factory/userguide.html`.

@@ -74,7 +74,9 @@ def fingerprint(fac):
     jobs = [(j["id"], j["stage"], j["round"], j["execution"]["attempt"], j.get("decision")) for j in board["jobs"]]
     ticked = sum(1 for i in ctl.backlog_items(fac) if i["checked"]) if fac.backlog_path.exists() else 0
     plan = board.get("plan") or {}
-    return json.dumps([jobs, ticked, plan.get("pass"), plan.get("status")])
+    records, done = ctl.queued_actions(fac)
+    answered = sum(1 for r in records if r.get("type") == "plan" and r.get("id") in done)  # a re-run pass looks alike
+    return json.dumps([jobs, ticked, plan.get("pass"), plan.get("status"), answered])
 
 
 def pending_ids(fac):
@@ -171,7 +173,7 @@ def supported(line, mandate_text):
     return len(line) >= 8 and any(line in ln for ln in mandate_text.splitlines() if not ln.startswith("#"))
 
 
-def careful(focus, action, answer, mandate_text):
+def careful(focus, action, answer, mandate_text, need_line=False):
     """The deputy's own doubts can only take a choice away. None when `action` stands."""
     if answer["choice"] == "escalate" or answer["must_reach_human"]:
         return "the deputy left it for you"
@@ -179,7 +181,7 @@ def careful(focus, action, answer, mandate_text):
         return f"the deputy calls it {answer['reversibility']}"
     if action == "approve" and answer["confidence"] == "low":
         return "the deputy is not confident enough to merge it"
-    if action != "rework" and not supported(answer["mandate_line"], mandate_text):
+    if (need_line or action != "rework") and not supported(answer["mandate_line"], mandate_text):
         return "no line of the mandate supports it"
     return None
 
@@ -260,7 +262,9 @@ def decide_job(fac, agent, env, ledger, focus, job, entry):
     def judge(answer):
         action, answers = answer["choice"], {}
         if action == "answer":
-            answers = answer.get("answers") or {}
+            answers = answer.get("answers")
+            if not isinstance(answers, dict):
+                return None, "the deputy did not answer every question"
             picked = []
             for q in questions:
                 option = next((o for o in q["options"] if o["key"] == answers.get(str(q["id"]))), None)
@@ -269,7 +273,7 @@ def decide_job(fac, agent, env, ledger, focus, job, entry):
                 picked.append(option.get("then"))
             action = "rework" if "rework" in picked or not built else "approve"
         why = None if action == "escalate" else ctl.deputy_refusal(rules, reason, action, blockers)
-        why = why or careful(rules, action, answer, mandate_text)
+        why = why or careful(rules, action, answer, mandate_text, need_line=answer["choice"] == "answer")
         if why:
             return None, why
         note = one_line(f"{answer['note']} (deputy: {answer['reason']}; mandate: {answer['mandate_line'] or 'none'})")
@@ -302,7 +306,7 @@ def decide_gate(fac, agent, env, ledger, focus, plan):
     def judge(answer):
         choice = answer["choice"]
         why = careful("hardened-mvp" if focus == "production" else focus, choice, answer, mandate_text) \
-            if choice != "answer" else careful(focus, "rework", answer, mandate_text)
+            if choice != "answer" else careful(focus, "rework", answer, mandate_text, need_line=True)
         if why:
             return None, why
         note = f"{answer['note']}\n(deputy: {one_line(answer['reason'])}; mandate: {answer['mandate_line'] or 'none'})"

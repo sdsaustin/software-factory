@@ -37,7 +37,7 @@ Automate the parts of the development cycle around the existing job loop: how wo
 | `run.md`: a run never pushes or opens PRs | Allowed only when `delivery.mode` is `pr`. A run still never pushes to the default branch in that mode. |
 | Only the human promotes follow-ups; the backlog has one writer | `factoryctl intake promote` becomes the only automated writer, under the same lock (FR-3, FR-4). |
 
-Unchanged: no automatic production deployment, no waiver of failed checks, security findings or sign-off, and no unattended change to `CLAUDE.md`.
+Unchanged: no automatic production deployment, no waiver of failed checks, security findings or sign-off, and no unattended change to `CLAUDE.md`. Since 3.1.0 one exception: with autopilot outside `production` focus, approving the last pass of the initial plan applies its `CLAUDE.md` proposal, never its pitfalls.
 
 ## 4. Stays human (normative)
 
