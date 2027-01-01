@@ -30,7 +30,7 @@ try:
 except ImportError:  # Windows: no lock; the factory runs one writer at a time there
     fcntl = None
 
-VERSION = "3.0.5"           # plugin version this copy shipped with
+VERSION = "3.1.0"           # plugin version this copy shipped with
 BOARD_VERSION = 2
 CONFIG_VERSION = 1
 
@@ -673,9 +673,9 @@ def deputy_refusal(focus, reason, action, blockers=()):
         return f"{code or 'this job'} is for the human"
     if "criterion change proposed" in reason.lower() and focus not in ("demo", "mvp"):
         return f"a criterion change is for the human in {focus} focus"
+    if "sign-off needed" in reason.lower():
+        return "a sign-off is for the human"
     if action == "approve":
-        if "sign-off needed" in reason.lower():
-            return "a sign-off is for the human"
         if blockers:
             return blockers[0]
     return None
@@ -815,6 +815,27 @@ def deferred_by_focus(folder):
             if line.strip().startswith("|") and "defer" in cells and cells[-1].lower().startswith("focus:"):
                 out.append(f"{triage.relative_to(folder).as_posix()}: {' | '.join(cells)}")
     return out
+
+
+PASS_ORDER = ["1", "2A", "2", "3"]
+
+
+def check_plan_move(fac, cfg, before, after):
+    """Nobody at the keyboard: a plan moves past a gate only on an approval that was queued for that pass."""
+    if not (config_value(cfg, "autopilot.enabled") and unattended_session()) or not before:
+        return
+    was, now_ = str(before.get("pass")), str((after or {}).get("pass"))
+    forward = was in PASS_ORDER and now_ in PASS_ORDER and PASS_ORDER.index(now_) > PASS_ORDER.index(was)
+    closed = (after or {}).get("status") in ("approved", "done") and before.get("status") not in ("approved", "done")
+    if not (forward or closed or not after) or before.get("status") == "done":
+        return
+    records, done = queued_actions(fac)
+    ok = [r for r in records if r.get("id") not in done and r.get("type") == "plan" and r.get("choice") == "approve"
+          and str(r.get("pass")) == was]
+    if config_value(cfg, "focus") == "production":
+        ok = [r for r in ok if r.get("by") != "deputy"]
+    if not ok:
+        raise Refused(f"plan pass {was} is not approved: stop at the gate (plan.status=awaiting-approval)")
 
 
 # ---------------------------------------------------------------- files
@@ -1091,6 +1112,7 @@ SETTABLE_JOB = {"contexts", "title", "track", "extra_reviewers", "skip_reviewers
 
 def cmd_set(fac, args):
     board = fac.load_board()
+    plan_before = json.loads(json.dumps(board.get("plan")))
     touched = set()
     for assignment in args.assignments:
         m = re.fullmatch(r"([A-Za-z0-9_.-]+?)(\+?=)(.*)", assignment, re.S)
@@ -1143,6 +1165,7 @@ def cmd_set(fac, args):
             if unknown:
                 raise Refused(f"{jid}: unknown context {', '.join(unknown)}; docs/domain/l1-context.md has "
                               f"{', '.join(sorted(known))}")
+    check_plan_move(fac, fac.load_config(), plan_before, board.get("plan"))
     fac.save_board(board)
     print("set: " + "; ".join(args.assignments))
     return 0
@@ -3940,7 +3963,7 @@ def cmd_doctor(fac, args):
         add("WARN", f"board stamped by plugin {board['plugin_version']}, this tool is {VERSION}",
             "run /software-factory:init with the current plugin")
     for name in ("backlog.md", "learnings.md", "dashboard.html", "server.py", "userguide.html", "config.json",
-                 "events.jsonl", "unattended.py"):
+                 "events.jsonl", "unattended.py"):  # autopilot.py is checked when it is on
         if not (fac.dir / name).exists():
             add("WARN", f"factory/{name} missing", "run /software-factory:init")
     _, problem = fac.events()

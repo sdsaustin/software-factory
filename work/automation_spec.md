@@ -41,7 +41,9 @@ Unchanged: no automatic production deployment, no waiver of failed checks, secur
 
 ## 4. Stays human (normative)
 
-The factory must park, never decide, when:
+Changed in 3.1.0: with `autopilot.enabled` the run still parks, and a deputy then decides within the human's mandate, inside limits that `factoryctl` enforces. In `production` focus it only recommends. Always the human's, whatever the focus: a `[sign-off]` criterion, a scope violation, a blocked merge, a production deploy, a release tag, a real secret or spending, a destructive data change. Failing tests never merge. Detection of the last three relies on the spec's `Needs human:` line and diff patterns, so it is not complete.
+
+Without autopilot, the factory must park, never decide, when:
 - a spec has an open decision, or the approver returns `ESCALATE`;
 - a criterion is marked `[sign-off]`;
 - an acceptance criterion would change (FR-7);

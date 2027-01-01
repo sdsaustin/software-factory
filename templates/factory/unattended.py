@@ -137,6 +137,8 @@ def pending_actions(fac):
 def nothing_to_do(fac, board):
     if pending_actions(fac):
         return False
+    if planning(board, fac.load_config()):
+        return board["plan"]["status"] != "running"  # at a gate, only an answer moves it
     if any(j["stage"] in MID_JOB for j in board["jobs"]):
         return False
     if any(j["stage"] == "needs-human" and str(j.get("parked_reason")).startswith("NEEDS PR") for j in board["jobs"]):
@@ -144,11 +146,19 @@ def nothing_to_do(fac, board):
     return factory_ctl(fac, "ready", "--first")[1] == "none"  # it exits 1 then
 
 
-def build_command(settings, board, plugin_dir):
+def planning(board, cfg):
+    """A plan in progress that autopilot is to carry on. Without autopilot a plan waits for its human."""
+    plan = board.get("plan") or {}
+    return bool(ctl.config_value(cfg, "autopilot.enabled")) and plan.get("status") not in (None, "done")
+
+
+def build_command(settings, board, plugin_dir, plan=False):
     status = (board.get("run") or {}).get("status")
     command = "run resume" if status in ("running", "stopped") else "run"
     # The run stops between jobs a little before the wrapper would kill it in the middle of one.
     prompt = f"/software-factory:factory {command} --unattended --budget {max(1, settings['max_minutes'] * 9 // 10)}"
+    if plan:
+        command, prompt = "plan", "/software-factory:factory plan --unattended"
     argv = ["claude", "-p", prompt]
     if plugin_dir:
         argv += ["--plugin-dir", str(Path(plugin_dir).resolve())]
@@ -261,7 +271,7 @@ def notify(fac, command, summary, env):
         say(f"notify_command failed: {type(e).__name__}", sys.stderr)
 
 
-def judge(started_before, board, code, result, timed_out, settings):
+def judge(started_before, board, code, result, timed_out, settings, plan=False):
     """None when the run finished, else why it did not."""
     run = board.get("run") or {}
     if timed_out:
@@ -270,6 +280,10 @@ def judge(started_before, board, code, result, timed_out, settings):
         return f"the spending cap of {settings['max_usd']} USD was reached"
     if code != 0 or result.get("is_error"):
         return f"claude failed (exit {code})"
+    if plan:
+        if (board.get("plan") or {}).get("status") in ("awaiting-approval", "awaiting-questions", "done"):
+            return None
+        return "claude exited with the plan neither finished nor waiting at a gate"
     if run.get("started") == started_before or run.get("status") not in ("done", "stopped"):
         return "claude exited without finishing a run (the board does not show a new finished run)"
     return None
@@ -308,11 +322,13 @@ def report_back(fac, env):
     return saved
 
 
-def run(fac, plugin_dir, env, notify_command=None):
+def run(fac, plugin_dir, env, notify_command=None, max_usd=None):
     """(exit code, summary)."""
     ci = on_ci(env)
     cfg = fac.load_config()
     settings = {k: ctl.config_value(cfg, f"unattended.{k}") for k in ctl.DEFAULT_CONFIG["unattended"]}
+    if max_usd is not None:
+        settings["max_usd"] = min(settings["max_usd"], max_usd)
     pr_mode = ctl.config_value(cfg, "delivery.mode") == "pr"
     if ci and not pr_mode:
         raise NotStarted("delivery.mode is local: on a CI runner the work would be lost with the runner")
@@ -339,7 +355,8 @@ def run(fac, plugin_dir, env, notify_command=None):
     if nothing_to_do(fac, board):
         saved = report_back(fac, env) if intake_on(cfg) else []  # or a runner forgets what it just collected
         return 0, dict(summarize(board, board, {}), status="nothing to do", **({"not_saved": len(saved)} if saved else {}))
-    command, argv = build_command(settings, board, plugin_dir)
+    plan = planning(board, cfg)
+    command, argv = build_command(settings, board, plugin_dir, plan)
     started_before = (board.get("run") or {}).get("started")
     say(f"starting: {command} (cap {settings['max_usd']} USD, {settings['max_minutes']} minutes)")
     result, why, saved = {}, "interrupted", []
@@ -350,7 +367,7 @@ def run(fac, plugin_dir, env, notify_command=None):
         # Kept under .git for the person at this machine; never printed, as CI logs can be public.
         ctl.write_atomic(git_path(fac, "factory-unattended-last.log"), f"{out}\n{err}\nexit {code}\n")
         after = fac.load_board()
-        why = judge(started_before, after, code, result, timed_out, settings)
+        why = judge(started_before, after, code, result, timed_out, settings, plan)
     except Interrupted:  # why still says so
         say("interrupted: claude is stopped; saving and reporting", sys.stderr)
         after = fac.load_board()
@@ -371,6 +388,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("run", help="one unattended factory run")
     p.add_argument("--plugin-dir", help="load the plugin from this folder instead of the installed one")
+    p.add_argument("--max-usd", type=float, help="spend no more than this, if below unattended.max_usd")
     sub.add_parser("save", help="on CI: commit and push what an interrupted run left")
     args = ap.parse_args(argv)
     fac = ctl.Factory(args.dir)
@@ -388,7 +406,7 @@ def main(argv=None):
             say("\n".join(problems) or "saved")
             return 1 if problems else 0
         command = ctl.config_value(fac.load_config(), "unattended.notify_command")  # as it was before the run
-        code, summary = run(fac, args.plugin_dir, env, command)
+        code, summary = run(fac, args.plugin_dir, env, command, args.max_usd)
     except NotStarted as e:
         code, summary = 2, {"status": "not started", "reason": str(e)}
     except (ctl.Refused, ctl.CannotRun) as e:

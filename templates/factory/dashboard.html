@@ -483,8 +483,8 @@ async function showStatus(id){
   try{const t=await (await fetch("events.jsonl?"+Date.now())).text();
     for(const line of t.split("\n")){if(!line.trim())continue;try{const e=JSON.parse(line);if(e.job===id)evs.push(e)}catch(_){}}}catch(_){}
   const what=e=>e.kind==="transition"?`${esc(e.from)} → ${esc(e.to)}`:e.kind==="verify"?`verify ${esc(e.result)} ${short(e.commit)}`
-    :e.kind==="scope"?`scope ${esc(e.role)}: ${esc(e.result)}`:e.kind==="worktree"?`worktree ${esc(e.action)}`:esc(e.kind);
-  const log=evs.slice(-20).reverse().map(e=>`<tr><td>${esc((e.at||"").replace("T"," ").replace("+00:00"," UTC"))}</td><td>${what(e)}</td><td>${esc(e.actor==="human"?"human":"")}</td><td>${esc(e.reason||(e.problems||[]).join("; "))}</td></tr>`).join("");
+    :e.kind==="deputy"?`deputy: ${esc(e.result)}`:e.kind==="scope"?`scope ${esc(e.role)}: ${esc(e.result)}`:e.kind==="worktree"?`worktree ${esc(e.action)}`:esc(e.kind);
+  const log=evs.slice(-20).reverse().map(e=>`<tr><td>${esc((e.at||"").replace("T"," ").replace("+00:00"," UTC"))}</td><td>${what(e)}</td><td>${esc(e.actor==="human"||e.actor==="deputy"?e.actor:"")}</td><td>${esc(e.reason||(e.problems||[]).join("; "))}</td></tr>`).join("");
   $("content").innerHTML=`<dl class="kv">${rows.map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`+
     (log?`<h3>History (latest first)</h3><table class="ev">${log}</table>`:`<div class="empty">No events recorded for this job yet.</div>`);
 }
