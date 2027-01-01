@@ -399,7 +399,7 @@ claude
   <tr><th>Route</th><th>Meaning</th><th>What happens</th></tr>
   <tr><td><code>dismiss</code></td><td>Noise, or already outside the spec (the reason is recorded)</td><td>Ignored</td></tr>
   <tr><td><code>patch</code></td><td>One clear fix</td><td>The builder fixes it on the next round</td></tr>
-  <tr><td><code>defer</code></td><td>The problem existed before this change</td><td>Logged, not fixed in this job</td></tr>
+  <tr><td><code>defer</code></td><td>The problem existed before this change. A <a href="#focus">focus</a> below <code>production</code> also defers new findings and lists them in <code>hardening.md</code></td><td>Logged, not fixed in this job</td></tr>
   <tr><td><code>decision</code></td><td>More than one reasonable fix, or a product call</td><td>The job becomes <code>needs-human</code></td></tr>
 </table>
 <p>Quick track is for a small, obvious change in one area. Full track is for auth, data, several areas, or a UI flow. Security hardening of untrusted input is written as an acceptance criterion, so it is tested rather than left as a suggestion.</p>
@@ -496,7 +496,7 @@ claude
   <li><b>Always yours:</b> <code>[sign-off]</code> criteria, scope violations, blocked merges, production deploys, release tags, real secrets or spending, destructive data changes. Failing tests never merge, and the deputy never merges work that has had no completed review round.</li>
   <li><b>By focus:</b> in <code>production</code> the deputy only writes recommendations to <code>factory/autopilot-advice.md</code>. It may change an acceptance criterion only in <code>demo</code> and <code>mvp</code>.</li>
   <li><b>Limits:</b> two attempts per job, the mandate's budget as a total, and a stop when a cycle changes nothing. Cost is Claude Code's estimate, so one call can pass the budget slightly.</li>
-  <li><b>Detection is partial:</b> destructive data changes and secrets are caught when the spec declares them or the diff matches common patterns, not in every case.</li>
+  <li><b>Detection is partial:</b> destructive data changes and secrets are caught when the spec declares them or the diff matches common patterns, not in every case. Your own <b>Must reach me</b> lines are not checked by code: they depend on the deputy following them.</li>
   <li>It needs local delivery (<code>delivery.mode</code> <code>local</code>).</li>
 </ul>
 
@@ -534,7 +534,7 @@ docs/
     glossary.md               the product's words, with forbidden synonyms
     ownership.json            which paths each context owns; read by the scope check
   open-questions.md           the planner's questions for you (first line QUESTIONS: n)
-  claude-md-proposal.md       CLAUDE.md lines the planner proposes; applied only after you approve
+  claude-md-proposal.md       CLAUDE.md lines the planner proposes; applied after you approve (or the deputy, on the last plan gate)
   answers.md  plan-notes.md   your answers to planner questions; your notes at a planning gate
   features/&lt;slug&gt;/            one folder per feature plan
     request.md                the words you typed into plan &lt;capability&gt;
@@ -591,7 +591,7 @@ factory/
 <ul>
   <li><b>Write the outcome.</b> Who can do what, and how you will know it works. Leave the file layout to the spec and the builder.</li>
   <li><b>Check the assumptions after an unattended plan.</b> Answers marked <code>(assumed)</code> in <code>grill-log.md</code> and <code>answers.md</code> were the factory's own recommendation, not yours. Change any you disagree with before the jobs run.</li>
-  <li><b>Stay available at the gates.</b> Planning has three approvals. Jobs stop when a choice is actually yours. Answering before code is written is cheaper than reviewing the wrong build.</li>
+  <li><b>Stay available at the gates.</b> Planning has an approval after each pass (under autopilot outside production focus, the deputy gives them). Jobs stop when a choice is actually yours. Answering before code is written is cheaper than reviewing the wrong build.</li>
   <li><b>Read <code>decision.md</code> before <code>/software-factory:factory approve &lt;id&gt;</code>.</b> Approval is a merge.</li>
   <li><b>Read security-sensitive diffs yourself</b> when a job touches auth, tenant isolation or an audit trail, including after <code>APPROVE</code>.</li>
   <li><b>Put repeated mistakes into <code>CLAUDE.md</code></b> as observed pitfalls, after you have seen them. The retro drafts these; you approve them. The factory does not edit that section on its own.</li>
@@ -622,13 +622,14 @@ factory/
   <tr><td>A brainstorm or grill seems to start over</td><td>It resumes only from a log whose frontmatter says <code>status: open</code>. Check <code>docs/brainstorm-log.md</code> or <code>docs/grill-log.md</code> (for a feature plan, the ones in <code>docs/features/&lt;slug&gt;/</code>). A log marked <code>complete</code> starts a new session.</td></tr>
   <tr><td>Backlog lines read like acceptance criteria (exit codes, formats, long lists)</td><td>Give a note at the pass 3 gate, for example "one short outcome per line", and the pass re-runs. Details belong in the job's spec.</td></tr>
   <tr><td><code>plan</code> says to run <code>document</code> first</td><td>The repo has code but no <code>docs/architecture.md</code> and <code>docs/decisions.md</code>. A feature plan builds on them. Run <code>/software-factory:factory document</code>, then plan again.</td></tr>
+  <tr><td><code>plan</code> asks to finish another plan first</td><td>Only one plan runs at a time. Run <code>/software-factory:factory plan</code> with no text to finish the one in progress, then plan the next capability.</td></tr>
+  <tr><td>The plan seems to restart</td><td>Run <code>/software-factory:factory plan</code> with no new vision. Approved pass outputs are kept. A pass re-runs only when you give notes or explicitly ask.</td></tr>
   <tr><td>Autopilot: <code>status: not started</code> (exit 2)</td><td>The <code>reason</code> says what is missing: <code>autopilot.enabled</code> off, no <code>focus</code>, pull request delivery, no <code>docs/mandate.md</code> or no single budget line, the plugin not found (pass <code>--plugin-dir</code>), a damaged ledger, or another autopilot already running. <code>/factory doctor</code> reports the setup ones.</td></tr>
   <tr><td>Autopilot: <code>the mandate&#39;s budget is spent</code></td><td>The budget covers the project, not one start. Raise <code>Budget (USD)</code> in <code>docs/mandate.md</code> and start again.</td></tr>
   <tr><td>Autopilot: <code>a whole cycle changed nothing</code></td><td>No job, backlog item or plan pass moved. Look at what is waiting and at <code>.git/factory-unattended-last.log</code>.</td></tr>
   <tr><td>Autopilot: <code>a run failed</code> or <code>a run could not start</code></td><td>The <code>reason</code> carries what the unattended runner said, such as a time limit or a session that looks active. Fix that and start again.</td></tr>
   <tr><td>Autopilot: <code>the mandate, the focus or autopilot.enabled changed while it ran</code></td><td>Start it again if you made the change. If you did not, check what did before going on.</td></tr>
-  <tr><td><code>plan</code> asks to finish another plan first</td><td>Only one plan runs at a time. Run <code>/software-factory:factory plan</code> with no text to finish the one in progress, then plan the next capability.</td></tr>
-  <tr><td>The plan seems to restart</td><td>Run <code>/software-factory:factory plan</code> with no new vision. Approved pass outputs are kept. A pass re-runs only when you give notes or explicitly ask.</td></tr>
+  <tr><td>Autopilot leaves a job for you: two attempts used up, no line of the mandate supports it, the deputy not confident, or production focus</td><td>The deputy will not look at it again while it waits for the same reason. Answer it yourself with <code>approve</code> or <code>rework</code>, then start autopilot again. In production focus its advice is in <code>factory/autopilot-advice.md</code>.</td></tr>
 </table>
 
 <h2 id="more">Related docs</h2>

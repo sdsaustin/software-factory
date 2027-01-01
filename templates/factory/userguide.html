@@ -224,7 +224,7 @@ th{background:var(--code)}
   <tr><th>Route</th><th>Meaning</th><th>Effect</th></tr>
   <tr><td><code>dismiss</code></td><td>Noise, refuted or unsubstantiated (reason recorded)</td><td>Ignored</td></tr>
   <tr><td><code>patch</code></td><td>One clear fix</td><td>Builder fixes it next round</td></tr>
-  <tr><td><code>defer</code></td><td>Problem existed before this change. Problems the change caused are never deferred.</td><td>Logged, not fixed</td></tr>
+  <tr><td><code>defer</code></td><td>Problem existed before this change. Problems the change caused are never deferred, except under a <a href="#focus">focus</a> below <code>production</code>, which lists them in <code>hardening.md</code>.</td><td>Logged, not fixed</td></tr>
   <tr><td><code>decision</code></td><td>Several reasonable fixes or a product call</td><td>Job goes to <code>needs-human</code></td></tr>
 </table>
 <div class="callout"><b>Round cap.</b> At most two review rounds. If patch items remain after round 2, the approver decides, and will usually escalate. A <code>/factory rework</code> grants two more rounds.</div>
@@ -380,7 +380,7 @@ factory/
 <ul>
   <li><b>Write good one-liners.</b> State the outcome, not the implementation.</li>
   <li><b>Answer open decisions</b> when a job lands in <code>needs-human</code>. Read <code>decision.md</code> before approving.</li>
-  <li><b>Approve changes to <code>CLAUDE.md</code></b> that the retro proposes. The factory never edits your project context on its own.</li>
+  <li><b>Approve changes to <code>CLAUDE.md</code></b> that the retro proposes. The factory never edits your project context on its own, with one exception: under autopilot outside production focus, approving the last plan pass applies the planner's proposed <code>CLAUDE.md</code> facts.</li>
   <li><b>Read what the deputy decided</b> after an autopilot run: <code>APPROVE (deputy)</code> jobs and <code>factory/hardening.md</code>.</li>
   <li><b>Own security calls.</b> Anything touching auth, tenant isolation or audit data is a good candidate for your own read even after APPROVE.</li>
 </ul>
@@ -401,7 +401,7 @@ factory/
   <li><b>Always yours:</b> <code>[sign-off]</code> criteria, scope violations, blocked merges, production deploys, release tags, real secrets or spending, destructive data changes. Failing tests never merge, and the deputy never merges work that has had no completed review round.</li>
   <li><b>By focus:</b> in <code>production</code> the deputy only writes recommendations to <code>factory/autopilot-advice.md</code>. It may change an acceptance criterion only in <code>demo</code> and <code>mvp</code>.</li>
   <li><b>Limits:</b> two attempts per job, the mandate's budget as a total, and a stop when a cycle changes nothing. Cost is Claude Code's estimate, so one call can pass the budget slightly.</li>
-  <li><b>Detection is partial:</b> destructive data changes and secrets are caught when the spec declares them or the diff matches common patterns, not in every case.</li>
+  <li><b>Detection is partial:</b> destructive data changes and secrets are caught when the spec declares them or the diff matches common patterns, not in every case. Your own <b>Must reach me</b> lines are not checked by code: they depend on the deputy following them.</li>
   <li>It needs local delivery (<code>delivery.mode</code> <code>local</code>).</li>
 </ul>
 <p><b>When it ends</b> it prints one JSON line: <code>status</code>, <code>reason</code>, the jobs <code>done</code>, <code>waiting_for_you</code> with why, <code>runs</code> and <code>spent_usd</code>, and sends it to <code>unattended.notify_command</code> if set. Exit code 0: nothing is left to do without you (check <code>waiting_for_you</code>); 1: stopped early; 2: not started. Answer what waits with <code>approve</code>, <code>rework</code> or the dashboard, then start it again.</p>
@@ -430,14 +430,15 @@ factory/
   <tr><td>Dashboard buttons say “Copy command”</td><td>Open the exact URL <code>server.py</code> printed, including <code>#t=...</code>. A restarted server prints a new token.</td></tr>
   <tr><td>“Queued” but nothing happened</td><td>Queued is not applied: run <code>/factory apply</code> in your Claude session.</td></tr>
   <tr><td>A review file is missing</td><td>The round is incomplete by design. The orchestrator waits, and re-runs an agent once if its file is malformed.</td></tr>
+  <tr><td>Parked as <code>SCOPE VIOLATION</code></td><td>An agent changed a file it does not own; the inbox lists each path. Nothing was deleted or reverted: inspect the changes, keep or discard them yourself, then rework the job.</td></tr>
+  <tr><td>Parked as <code>MERGE BLOCKED</code></td><td>The job was approved and verified, but your session's permission settings refused the merge, and the factory never works around a refusal. Click <b>Merge the approved branch</b> on the dashboard and run <code>/factory apply</code>, or run <code>/factory approve &lt;id&gt;</code>: your request is what lets the merge run. To stop it happening again, allow the factory's merges in this project: re-run <code>/software-factory:init</code> and say yes to the merge permission, or add <code>Bash(git merge --no-ff factory/*)</code> with <code>/permissions</code>.</td></tr>
+  <tr><td>Merge fails</td><td>Another job changed the same files. The dashboard flags this on the parked job (<b>Conflicts with the default branch</b>). Approving still works: it records your decision and sends the job back to merge the default branch in and be reviewed again. By hand: <code>/factory rework &lt;id&gt; merge the default branch into the branch and keep both sides</code>.</td></tr>
   <tr><td>Autopilot: <code>status: not started</code> (exit 2)</td><td>The <code>reason</code> says what is missing: <code>autopilot.enabled</code> off, no <code>focus</code>, pull request delivery, no <code>docs/mandate.md</code> or no single budget line, the plugin not found (pass <code>--plugin-dir</code>), a damaged ledger, or another autopilot already running. <code>/factory doctor</code> reports the setup ones.</td></tr>
   <tr><td>Autopilot: <code>the mandate&#39;s budget is spent</code></td><td>The budget covers the project, not one start. Raise <code>Budget (USD)</code> in <code>docs/mandate.md</code> and start again.</td></tr>
   <tr><td>Autopilot: <code>a whole cycle changed nothing</code></td><td>No job, backlog item or plan pass moved. Look at what is waiting and at <code>.git/factory-unattended-last.log</code>.</td></tr>
   <tr><td>Autopilot: <code>a run failed</code> or <code>a run could not start</code></td><td>The <code>reason</code> carries what the unattended runner said, such as a time limit or a session that looks active. Fix that and start again.</td></tr>
   <tr><td>Autopilot: <code>the mandate, the focus or autopilot.enabled changed while it ran</code></td><td>Start it again if you made the change. If you did not, check what did before going on.</td></tr>
-  <tr><td>Parked as <code>SCOPE VIOLATION</code></td><td>An agent changed a file it does not own; the inbox lists each path. Nothing was deleted or reverted: inspect the changes, keep or discard them yourself, then rework the job.</td></tr>
-  <tr><td>Parked as <code>MERGE BLOCKED</code></td><td>The job was approved and verified, but your session's permission settings refused the merge, and the factory never works around a refusal. Click <b>Merge the approved branch</b> on the dashboard and run <code>/factory apply</code>, or run <code>/factory approve &lt;id&gt;</code>: your request is what lets the merge run. To stop it happening again, allow the factory's merges in this project: re-run <code>/software-factory:init</code> and say yes to the merge permission, or add <code>Bash(git merge --no-ff factory/*)</code> with <code>/permissions</code>.</td></tr>
-  <tr><td>Merge fails</td><td>Another job changed the same files. The dashboard flags this on the parked job (<b>Conflicts with the default branch</b>). Approving still works: it records your decision and sends the job back to merge the default branch in and be reviewed again. By hand: <code>/factory rework &lt;id&gt; merge the default branch into the branch and keep both sides</code>.</td></tr>
+  <tr><td>Autopilot leaves a job for you: two attempts used up, no line of the mandate supports it, the deputy not confident, or production focus</td><td>The deputy will not look at it again while it waits for the same reason. Answer it yourself with <code>approve</code> or <code>rework</code>, then start autopilot again. In production focus its advice is in <code>factory/autopilot-advice.md</code>.</td></tr>
 </table>
 </div>
 </body>
