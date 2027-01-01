@@ -71,6 +71,8 @@ ol.story>li{margin:10px 0}
   <a class="sub" href="#pr">Pull requests</a>
   <a class="sub" href="#unattended-runs">Unattended</a>
   <a class="sub" href="#intake">Intake</a>
+  <a class="sub" href="#focus">Focus</a>
+  <a class="sub" href="#autopilot">Autopilot</a>
   <a class="sub" href="#releases">Releases</a>
   <a class="sub" href="#parallel">Parallel jobs</a>
   <a href="#files">12 Files you will see</a>
@@ -124,11 +126,11 @@ ol.story>li{margin:10px 0}
   <li><b>Spec.</b> What the job must do, what it must not, and testable acceptance criteria. An open product question stops the job here, before any code.</li>
   <li><b>Build.</b> A builder writes code and tests on the branch <code>factory/&lt;id&gt;</code>, in its own working copy, so your checkout stays on the default branch.</li>
   <li><b>Verify.</b> The factory runs your tests (and lint and build, if you listed them) itself. A failure gets one fix attempt, then stops for you.</li>
-  <li><b>Review.</b> Separate reviewers read the change in parallel: security and code always; UX, UI and architecture when the job calls for them.</li>
+  <li><b>Review.</b> Separate reviewers read the change in parallel: security and code always; UX, UI and architecture when the job calls for them. With a <a href="#focus">focus</a> set, the focus picks them instead.</li>
   <li><b>Triage.</b> Findings are checked and sorted. Real ones go back to the builder, then verify and review run again. There are at most two review rounds. A choice that is yours stops the job.</li>
   <li><b>Approve.</b> A final agent answers <code>APPROVE</code> or <code>ESCALATE</code>. Escalate means you decide.</li>
 </ol>
-<div class="callout"><b>What keeps it honest.</b> A change to the acceptance criteria needs your yes. Nothing merges on tests that no longer match the code. An agent that writes outside its own files blocks the job. A criterion only a person can check is tagged <code>[sign-off]</code> and waits for you.</div>
+<div class="callout"><b>What keeps it honest.</b> A change to the acceptance criteria needs your yes (under <a href="#autopilot">autopilot</a> in <code>demo</code> or <code>mvp</code>, the deputy can give it). Nothing merges on tests that no longer match the code. An agent that writes outside its own files blocks the job. A criterion only a person can check is tagged <code>[sign-off]</code> and waits for you.</div>
 <p>A job that needs you is parked as <code>needs-human</code> with a specific question. You answer with <code>approve</code>, <code>rework</code> or the dashboard, and it carries on. See <a href="#asks">When it asks you</a>.</p>
 
 <h3 id="sdlc-drive">How much of it runs by itself</h3>
@@ -137,6 +139,7 @@ ol.story>li{margin:10px 0}
   <tr><td><code>factory &lt;change&gt;</code> or <code>factory next</code></td><td>One job, with you there to answer.</td></tr>
   <tr><td><code>factory run</code></td><td>Works down the backlog. Parked jobs wait in an inbox while it carries on; by default it stops after two parked jobs in a row.</td></tr>
   <tr><td><a href="#unattended-runs">Unattended</a></td><td>The same run on a schedule with nobody there, within a time and spending limit.</td></tr>
+  <tr><td><a href="#autopilot">Autopilot</a></td><td>Plans and builds with nobody there. A deputy answers the plan gates and many parked jobs from your mandate, up to your budget.</td></tr>
   <tr><td><a href="#parallel">Parallel jobs</a></td><td>Up to four jobs built side by side, then merged one at a time.</td></tr>
 </table>
 <p>No mode releases or tags, and the factory never deploys. It also does not monitor the running product or handle incidents.</p>
@@ -160,7 +163,7 @@ ol.story>li{margin:10px 0}
 <table>
   <tr><th>Skill</th><th>What it does</th><th>Use it when</th><th>It writes</th></tr>
   <tr><td><code>/software-factory:init</code></td><td>One-time setup. It records the default branch and copies the factory files. It adds the project-context block to <code>CLAUDE.md</code>, finds your test command in existing code, and offers the merge permission.</td><td>Once per project, before anything else. Again after every plugin update: on an initialized project it upgrades the plugin-owned files and leaves your state alone. It asks about the merge permission again if the rule is missing.</td><td><code>factory/</code>, <code>CLAUDE.md</code>, <code>.gitignore</code>, and <code>.claude/settings.local.json</code> (only if you say yes)</td></tr>
-  <tr><td><code>/software-factory:factory</code></td><td>The orchestrator. Everything else is a sub-command of it: <code>plan</code>, <code>document</code>, <code>&lt;feature&gt;</code>, <code>next</code>, <code>run</code>, <code>apply</code>, <code>approve</code>, <code>rework</code>, <code>signoff</code>, <code>recover</code>, <code>cancel</code>, <code>status</code>, <code>doctor</code>, <code>retro</code>, <code>intake</code>, <code>release</code> (see <a href="#commands">Commands</a>). It starts every agent, and it is the only part that merges.</td><td>Whenever you want something planned, built, merged or answered.</td><td><code>factory/board.json</code>, the inbox, job folders, merges and state commits</td></tr>
+  <tr><td><code>/software-factory:factory</code></td><td>The orchestrator. Everything else is a sub-command of it: <code>plan</code>, <code>document</code>, <code>&lt;feature&gt;</code>, <code>next</code>, <code>run</code>, <code>apply</code>, <code>approve</code>, <code>rework</code>, <code>signoff</code>, <code>recover</code>, <code>cancel</code>, <code>status</code>, <code>doctor</code>, <code>retro</code>, <code>intake</code>, <code>release</code>, <code>autopilot</code> (see <a href="#commands">Commands</a>). It starts every agent, and it is the only part that merges.</td><td>Whenever you want something planned, built, merged or answered.</td><td><code>factory/board.json</code>, the inbox, job folders, merges and state commits</td></tr>
   <tr><td><code>/software-factory:brainstorm [topic]</code></td><td>A coach that draws ideas out of <i>you</i>, then helps you narrow them with MoSCoW (Must / Should / Could / Won't).</td><td>You have a sentence or two and no clear direction yet.</td><td><code>docs/brainstorm-log.md</code>, <code>docs/intent.md</code></td></tr>
   <tr><td><code>/software-factory:grill [topic]</code></td><td>An interviewer that turns a direction into decisions, round by round, until nothing important is left assumed.</td><td>You know roughly what you want (a vision, a spec, a design, a big feature) and want it stress-tested.</td><td><code>docs/grill-log.md</code>, <code>docs/intent.md</code> (or a job's <code>grill-log.md</code> and <code>answers.md</code>)</td></tr>
 </table>
@@ -320,7 +323,7 @@ claude
 <p>Each one still gets its own spec, branch, review and merge. The second job sees the first job’s code on the default branch.</p>
 
 <h2 id="asks">9. When the factory stops and asks you</h2>
-<p>A job in <code>needs-human</code> is paused on purpose. Read the file it points at, then answer with one of the two commands. Nothing in that state merges on its own.</p>
+<p>A job in <code>needs-human</code> is paused on purpose. Read the file it points at, then answer with one of the two commands. Nothing in that state merges on its own, unless you run <a href="#autopilot">autopilot</a>, where a deputy answers some of these.</p>
 <table>
   <tr><th>Why it stopped</th><th>What you see</th><th>What you do</th></tr>
   <tr><td>The spec has a product choice with no safe default</td><td><code>spec.md</code> section <b>Open decisions</b>, then a grill</td><td>Answer the questions. The spec is rewritten and the build starts. Code has not been written yet.</td></tr>
@@ -387,7 +390,7 @@ claude
   <tr><td>Gate</td><td>orchestrator</td><td>Build starts only when intent, acceptance criteria and a test command are present. Open decisions stop the job first.</td></tr>
   <tr><td>Build</td><td>builder, on <code>factory/&lt;id&gt;</code></td><td>Code, tests, and <code>build.md</code> mapping each acceptance criterion to evidence. The builder works in the job's own git worktree (by default under <code>.software-factory-worktrees/</code>, next to the project), so your checkout stays on the default branch.</td></tr>
   <tr><td>Verify</td><td>orchestrator</td><td><code>verify.md</code> and <code>branch.diff</code>: the tests run once on a clean copy of the branch. A failure goes back to the builder for one fix before any reviewer starts; reviewers and the approver read this result instead of re-running the suite.</td></tr>
-  <tr><td>Review</td><td>reviewers, in parallel</td><td><code>round-N/security.md</code> and <code>code.md</code>; full track also writes <code>ux.md</code> and <code>ui.md</code>. With a domain model, <code>architecture.md</code> as well (always on full; on quick only when triggered). A round is complete only when every expected file exists.</td></tr>
+  <tr><td>Review</td><td>reviewers, in parallel</td><td><code>round-N/security.md</code> and <code>code.md</code>; full track also writes <code>ux.md</code> and <code>ui.md</code>. With a domain model, <code>architecture.md</code> as well (always on full; on quick only when triggered). A round is complete only when every expected file exists. With a <a href="#focus">focus</a> set, the focus picks the reviewers instead of the track.</td></tr>
   <tr><td>Triage</td><td>triager</td><td><code>round-N/triage.md</code>. <code>CLEAN</code> goes to approval. <code>PATCH</code> sends the builder back if this is round 1. <code>DECISION</code> asks you. When every reviewer passes with no findings, the orchestrator writes <code>CLEAN</code> itself and the triager does not run.</td></tr>
   <tr><td>Decide</td><td>approver, on fresh test evidence (re-run only if the code moved)</td><td><code>decision.md</code>. <span class="pass">APPROVE</span> merges. <span class="chg">ESCALATE</span> waits for you. The approver does not merge; the orchestrator does, after approval.</td></tr>
 </table>
@@ -415,7 +418,7 @@ claude
   <tr><td><code>/software-factory:factory status</code></td><td>You want each job’s stage, track and verdicts</td></tr>
   <tr><td><code>/software-factory:factory recover &lt;id&gt;</code></td><td>A session died mid-job: resume the job from the step it was on</td></tr>
   <tr><td><code>/software-factory:factory cancel &lt;id&gt; [reason]</code></td><td>Stop a job for good; nothing is deleted</td></tr>
-  <tr><td><code>/software-factory:factory doctor</code></td><td>Something looks off: it checks the board, config, branches, worktrees, inbox and queued clicks, and, with a domain model, the domain files (broken <code>docs/domain/</code> artifacts, owned paths with no files, tracked code that no context owns, context files that have not been reviewed for a long time). It prints a fix for each finding and changes nothing.</td></tr>
+  <tr><td><code>/software-factory:factory doctor</code></td><td>Something looks off: it checks the board, config, branches, worktrees, inbox and queued clicks, and, with a domain model, the domain files (broken <code>docs/domain/</code> artifacts, owned paths with no files, tracked code that no context owns, context files that have not been reviewed for a long time), and, with autopilot on, whether its focus, mandate and budget are in place. It prints a fix for each finding and changes nothing.</td></tr>
   <tr><td><code>/software-factory:factory approve &lt;id&gt;</code></td><td>You have read <code>decision.md</code> and want a paused job merged</td></tr>
   <tr><td><code>/software-factory:factory rework &lt;id&gt; &lt;note&gt;</code></td><td>You want the builder to change course, then be reviewed again</td></tr>
   <tr><td><code>/software-factory:factory signoff &lt;id&gt; [note]</code></td><td>You have checked a job's <code>[sign-off]</code> criteria and want to record that now, while it is still being built</td></tr>
@@ -423,6 +426,8 @@ claude
   <tr><td><code>/software-factory:factory intake</code></td><td>You want issues and other outside work collected. <code>intake promote &lt;key&gt;</code> adds one to the backlog, <code>intake dismiss &lt;key&gt;</code> drops it (<a href="#intake">Intake</a>)</td></tr>
   <tr><td><code>/software-factory:factory release [version]</code></td><td>You want the finished jobs written up, verified and tagged (<a href="#releases">Releases</a>)</td></tr>
   <tr><td><code>python3 factory/unattended.py run</code></td><td>A shell command, not a slash command: one run with nobody at the keyboard (<a href="#unattended-runs">Unattended runs</a>)</td></tr>
+  <tr><td><code>/software-factory:factory autopilot</code></td><td>You want to set up a deputy that decides from your mandate (<a href="#autopilot">Autopilot</a>)</td></tr>
+  <tr><td><code>python3 factory/autopilot.py</code></td><td>A shell command: plan and build with nobody there until nothing is left, a limit is reached or a cycle changes nothing</td></tr>
   <tr><td><code>/software-factory:brainstorm [topic]</code></td><td>The idea is still a sentence and you want options before a plan</td></tr>
   <tr><td><code>/software-factory:grill [topic]</code></td><td>You want a plan, idea or spec stress-tested until nothing important is assumed</td></tr>
 </table>
@@ -495,6 +500,9 @@ claude
   <li>It needs local delivery (<code>delivery.mode</code> <code>local</code>).</li>
 </ul>
 
+<p><b>When it ends</b> it prints one JSON line: <code>status</code>, <code>reason</code>, the jobs <code>done</code>, <code>waiting_for_you</code> with why, <code>runs</code> and <code>spent_usd</code>, and sends it to <code>unattended.notify_command</code> if set. Exit code 0: nothing is left to do without you (check <code>waiting_for_you</code>); 1: stopped early; 2: not started. Answer what waits with <code>approve</code>, <code>rework</code> or the dashboard, then start it again.</p>
+<p><b>What it remembers.</b> Spend, attempts and the jobs it left for you are kept in <code>.git/factory-autopilot-ledger.json</code>, so a restart does not reset the budget or ask the deputy about the same thing again. A plain <code>unattended.py run</code> with autopilot on also carries an unfinished plan forward.</p>
+<p><b>With you at the keyboard too.</b> While <code>autopilot.enabled</code> is on, a job that needs a human (for example a <code>[sign-off]</code> criterion or destructive SQL) is parked for you even in your own session, after the approver says <code>APPROVE</code>.</p>
 <h3 id="releases">Releases</h3>
 <p>With <code>"release": {"enabled": true}</code>, <code>/factory release 1.4.0</code> writes a <code>CHANGELOG.md</code> entry for the jobs finished since the last release, runs your tests on that exact commit, merges it (locally, or by pull request) and, only after your yes, creates the tag <code>v1.4.0</code>. <code>version_command</code> can update version numbers in your files; it gets the version in <code>FACTORY_VERSION</code>. In pull request delivery the tag is pushed; in local delivery push it yourself.</p>
 <p><b>The factory never deploys.</b> A template, <code>factory-deploy-staging.yml</code>, deploys a tag to staging with your own commands, smoke tests it and rolls back if a step fails, runs past its time limit (15 minutes for the deploy and 5 for the smoke test, which you can change) or the run is cancelled. Keep production behind a manual approval.</p>
@@ -514,6 +522,7 @@ claude
 CHANGELOG.md                  written by release, if you turn releases on
 docs/
   vision-input.md             the words you typed into /software-factory:factory plan
+  mandate.md                  what the deputy decides by (autopilot only); agents never edit it
   brainstorm-log.md           ideas from a brainstorm
   grill-log.md                decisions from a grill (resumable)
   intent.md                   the chosen direction, ready for the planner
@@ -536,13 +545,17 @@ factory/
   board.json                  job stages; changed only by the orchestrator, through factoryctl.py
   factoryctl.py               the state tool: validates every change, refuses rather than guesses
   events.jsonl                append-only history of every stage change (who, when, why)
-  config.json                 your settings: verification, run, worktrees, delivery, unattended, intake, release
+  config.json                 your settings: focus, verification, run, worktrees, delivery, unattended, autopilot, intake, release
   unattended.py               the unattended runner
+  autopilot.py                the autopilot driver
+  hardening.md                what a focus left out
+  plan-gate.md                what an unattended plan asks the deputy or you
+  autopilot-advice.md         the deputy's recommendations in production focus
   intake.md  intake/          work collected from issues and your sources, and what was promoted
   release.json                the release record
   backlog.md                  the queue for next and run (B-ids, [E] epics, depends:)
   inbox.md  inbox.json        parked jobs waiting for you (written by run); inbox.json drives the dashboard buttons
-  actions.jsonl               what you clicked on the dashboard; written only by server.py
+  actions.jsonl               what you clicked on the dashboard; written by server.py (and by autopilot.py for the deputy)
   actions-applied.json        what apply has done with those clicks; written only by the orchestrator
   followups.md                out-of-scope issues reviewers raised; you promote them to the backlog
   learnings.md                lessons from retros
@@ -582,6 +595,7 @@ factory/
   <li><b>Read <code>decision.md</code> before <code>/software-factory:factory approve &lt;id&gt;</code>.</b> Approval is a merge.</li>
   <li><b>Read security-sensitive diffs yourself</b> when a job touches auth, tenant isolation or an audit trail, including after <code>APPROVE</code>.</li>
   <li><b>Put repeated mistakes into <code>CLAUDE.md</code></b> as observed pitfalls, after you have seen them. The retro drafts these; you approve them. The factory does not edit that section on its own.</li>
+  <li><b>Read what the deputy decided</b> after an autopilot run: <code>APPROVE (deputy)</code> jobs, <code>## Deputy amendments</code> in their specs, and <code>factory/hardening.md</code>.</li>
   <li><b>Leave finished job folders in place.</b> Later builds, reviews and retros read them.</li>
 </ul>
 
@@ -608,6 +622,11 @@ factory/
   <tr><td>A brainstorm or grill seems to start over</td><td>It resumes only from a log whose frontmatter says <code>status: open</code>. Check <code>docs/brainstorm-log.md</code> or <code>docs/grill-log.md</code> (for a feature plan, the ones in <code>docs/features/&lt;slug&gt;/</code>). A log marked <code>complete</code> starts a new session.</td></tr>
   <tr><td>Backlog lines read like acceptance criteria (exit codes, formats, long lists)</td><td>Give a note at the pass 3 gate, for example "one short outcome per line", and the pass re-runs. Details belong in the job's spec.</td></tr>
   <tr><td><code>plan</code> says to run <code>document</code> first</td><td>The repo has code but no <code>docs/architecture.md</code> and <code>docs/decisions.md</code>. A feature plan builds on them. Run <code>/software-factory:factory document</code>, then plan again.</td></tr>
+  <tr><td>Autopilot: <code>status: not started</code> (exit 2)</td><td>The <code>reason</code> says what is missing: <code>autopilot.enabled</code> off, no <code>focus</code>, pull request delivery, no <code>docs/mandate.md</code> or no single budget line, the plugin not found (pass <code>--plugin-dir</code>), a damaged ledger, or another autopilot already running. <code>/factory doctor</code> reports the setup ones.</td></tr>
+  <tr><td>Autopilot: <code>the mandate&#39;s budget is spent</code></td><td>The budget covers the project, not one start. Raise <code>Budget (USD)</code> in <code>docs/mandate.md</code> and start again.</td></tr>
+  <tr><td>Autopilot: <code>a whole cycle changed nothing</code></td><td>No job, backlog item or plan pass moved. Look at what is waiting and at <code>.git/factory-unattended-last.log</code>.</td></tr>
+  <tr><td>Autopilot: <code>a run failed</code> or <code>a run could not start</code></td><td>The <code>reason</code> carries what the unattended runner said, such as a time limit or a session that looks active. Fix that and start again.</td></tr>
+  <tr><td>Autopilot: <code>the mandate, the focus or autopilot.enabled changed while it ran</code></td><td>Start it again if you made the change. If you did not, check what did before going on.</td></tr>
   <tr><td><code>plan</code> asks to finish another plan first</td><td>Only one plan runs at a time. Run <code>/software-factory:factory plan</code> with no text to finish the one in progress, then plan the next capability.</td></tr>
   <tr><td>The plan seems to restart</td><td>Run <code>/software-factory:factory plan</code> with no new vision. Approved pass outputs are kept. A pass re-runs only when you give notes or explicitly ask.</td></tr>
 </table>

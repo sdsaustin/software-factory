@@ -42,7 +42,7 @@ ol>li,ul>li{margin:6px 0}
 </nav>
 
 <h2 id="why">Why an upgrade does not break a project in progress</h2>
-<p>All state lives in your project, not in the plugin: <code>factory/board.json</code>, <code>backlog.md</code>, <code>learnings.md</code>, <code>factory/jobs/&lt;id&gt;/…</code>, <code>docs/…</code>, and the job branches in git. The plugin supplies the instructions (skills and agents) and the files it copies into <code>factory/</code>: <code>factoryctl.py</code>, <code>unattended.py</code>, <code>dashboard.html</code>, <code>server.py</code> and <code>userguide.html</code>. 2.0.0 moved <code>board.json</code> to version 2; init migrates an older board in place and keeps every job's stage and decision. Later fields are optional. Old backlog lines such as <code>- [ ] [E1] text</code> keep working: they get positional ids and no dependencies.</p>
+<p>All state lives in your project, not in the plugin: <code>factory/board.json</code>, <code>backlog.md</code>, <code>learnings.md</code>, <code>factory/jobs/&lt;id&gt;/…</code>, <code>docs/…</code>, and the job branches in git. The plugin supplies the instructions (skills and agents) and the files it copies into <code>factory/</code>: <code>factoryctl.py</code>, <code>unattended.py</code>, <code>autopilot.py</code>, <code>dashboard.html</code>, <code>server.py</code> and <code>userguide.html</code>. 2.0.0 moved <code>board.json</code> to version 2; init migrates an older board in place and keeps every job's stage and decision. Later fields are optional. Old backlog lines such as <code>- [ ] [E1] text</code> keep working: they get positional ids and no dependencies.</p>
 <p>From 1.8.0 the board records which plugin version last set the project up (<code>plugin_version</code>). Every factory command compares it with the plugin that is running and prints one line when they differ: <i>run init to upgrade</i> if the project is older, <i>update your plugin</i> if a teammate upgraded it with a newer one. The warning itself never blocks a command, but an older project can lack state-tool commands that the newer plugin calls (and a board from before 2.0.0 is refused), so run init after every update. Projects from before 1.8.0 have no stamp and get the same one-line reminder.</p>
 <table>
   <tr><th>Version</th><th>What changed</th><th>What it needs from an existing project</th></tr>
@@ -103,7 +103,7 @@ ol>li,ul>li{margin:6px 0}
 <table>
   <tr><th>What</th><th>Upgrade does</th></tr>
   <tr><td><code>dashboard.html</code>, <code>server.py</code>, <code>userguide.html</code></td><td>Replaced from the running plugin when they differ, created when missing. Local edits are lost but stay in git history. Restart a running <code>server.py</code>.</td></tr>
-  <tr><td><code>factoryctl.py</code>, <code>unattended.py</code></td><td>Replaced from the running plugin when they differ, created when missing.</td></tr>
+  <tr><td><code>factoryctl.py</code>, <code>unattended.py</code>, <code>autopilot.py</code></td><td>Replaced from the running plugin when they differ, created when missing.</td></tr>
   <tr><td><code>board.json</code>, <code>config.json</code>, <code>events.jsonl</code></td><td>Migrated by <code>factoryctl migrate</code>: board version 1 to 2, missing board and settings fields added, missing files created; sets <code>plugin_version</code>. Your settings and each job's stage and decision are not changed.</td></tr>
   <tr><td><code>backlog.md</code></td><td>Replaces the header comment. If no line has an id, numbers every line <code>B1</code>, <code>B2</code>, … in order and changes nothing else. A mix of numbered and unnumbered lines is listed for you to fix.</td></tr>
   <tr><td><code>CLAUDE.md</code></td><td>Replaces only the <code>## Software factory</code> section. Policy, run commands, conventions, pitfalls and your own sections are never edited.</td></tr>
@@ -169,7 +169,7 @@ ol>li,ul>li{margin:6px 0}
   <li>Run isolation, resume after a kill, the stop after two parked jobs in a row and the per-epic retro have been exercised only on a toy project (since 2.6.0).</li>
   <li>Dashboard clicks only queue actions; nothing happens until you run <code>/factory apply</code> (L13).</li>
   <li>Edit <code>board.json</code> and <code>backlog.md</code> only between runs. The orchestrator is the only writer of <code>board.json</code> while a session is active; init writes it only after you confirm nothing is running.</li>
-  <li>Local edits to <code>factoryctl.py</code>, <code>unattended.py</code>, <code>dashboard.html</code>, <code>server.py</code> or <code>userguide.html</code> are replaced. Keep customisations elsewhere, or answer “yes, but not &lt;file&gt;”.</li>
+  <li>Local edits to <code>factoryctl.py</code>, <code>unattended.py</code>, <code>autopilot.py</code>, <code>dashboard.html</code>, <code>server.py</code> or <code>userguide.html</code> are replaced. Keep customisations elsewhere, or answer “yes, but not &lt;file&gt;”.</li>
 </ul>
 <p>Related: <a href="userguide.html">User guide</a> · <a href="factoryarchitecture.html">Architecture</a> · <a href="HowTo-Impeccable.html">Using Impeccable</a></p>
 </div>

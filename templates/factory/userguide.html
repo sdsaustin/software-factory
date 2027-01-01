@@ -37,9 +37,10 @@ th{background:var(--code)}
 <div class="wrap">
 <header>
   <h1>Software Factory User Guide</h1>
-  <p class="lead">How to ship features with <code>/factory</code>: a spec, a build, four reviewers, a triage step and an approver, all driven by markdown files.</p>
+  <p class="lead">How to ship features with <code>/factory</code>: a spec, a build, independent reviewers, a triage step and an approver, all driven by markdown files.</p>
   <nav>
     <a href="#lifecycle">Lifecycle</a><a href="#idea">The idea</a><a href="#skills">The skills</a><a href="#workflows">Which workflow?</a><a href="#wf-idea">A: from an idea</a><a href="#wf-existing">B: existing code</a><a href="#plan">Planning detail</a><a href="#setup">Setup</a><a href="#loop">The loop</a><a href="#commands">Commands</a>
+    <a href="#focus">Focus</a><a href="#autopilot">Autopilot</a>
     <a href="#example">Worked example</a><a href="#files">Files</a><a href="#agents">Agents</a><a href="#dashboard">Dashboard</a>
     <a href="#human">Your role</a><a href="#tips">Tips</a><a href="#trouble">Troubleshooting</a>
   </nav>
@@ -69,7 +70,7 @@ th{background:var(--code)}
   <tr><td><b><a href="#releases">7 Deploy</a></b></td><td><b>Never deploys.</b> An optional template deploys a pushed <code>v</code> tag to staging with your commands and rolls back on failure.</td><td>Your pipeline, and everything about production</td></tr>
   <tr><td><b>8 Learn</b></td><td>Proposes lessons from finished jobs. A failed staging deploy can come back through an intake source you add.</td><td><code>/factory retro</code>; choose which lessons become rules</td></tr>
 </table>
-<p>Stages 4 and 5 repeat for every backlog item. For one small change, <code>/factory &lt;the change&gt;</code> starts at stage 4. A job that needs you is parked as <code>needs-human</code> with a specific question. The factory does not monitor the running product or handle incidents.</p>
+<p>Stages 4 and 5 repeat for every backlog item. For one small change, <code>/factory &lt;the change&gt;</code> starts at stage 4. A job that needs you is parked as <code>needs-human</code> with a specific question; with <a href="#autopilot">autopilot</a>, a deputy answers some of them from your mandate. The factory does not monitor the running product or handle incidents.</p>
 
 <h2 id="idea">The idea</h2>
 <p>You describe a feature in one line. The factory turns it into a written spec, builds it on its own git branch, has independent reviewers check it, and either merges it or hands it to you with a clear question. You keep the decisions that need judgment; the factory handles the rest.</p>
@@ -203,12 +204,13 @@ th{background:var(--code)}
   <tr><td>2 Gate</td><td>orchestrator</td><td>Needs intent, ACs and a test command. Open decisions mean a human must answer first.</td><td>board update</td></tr>
   <tr><td>3 Build</td><td>builder (Opus)</td><td>Works on branch <code>factory/&lt;id&gt;</code>, writes tests per AC, commits, maps each AC to evidence.</td><td><code>build.md</code> + commits</td></tr>
   <tr><td>3a Verify</td><td>orchestrator</td><td>Runs the tests once on a clean copy of the branch. A failure goes straight back to the builder for one fix, before any reviewer starts. Reviewers and the approver read this result instead of re-running the suite.</td><td><code>verify.md</code>, <code>branch.diff</code></td></tr>
-  <tr><td>4 Review</td><td>security (Opus); ux, ui, code (Sonnet)</td><td>Run in parallel against the diff and the spec's intent. Round is complete only when every file exists.</td><td><code>round-N/*.md</code></td></tr>
+  <tr><td>4 Review</td><td>security (Opus); ux, ui, code (Sonnet)</td><td>Run in parallel against the diff and the spec's intent. Round is complete only when every file exists. With a <a href="#focus">focus</a> set, the focus picks the reviewers.</td><td><code>round-N/*.md</code></td></tr>
   <tr><td>5 Triage</td><td>triager (Sonnet)</td><td>Verifies each finding, sets severity, routes it (see below). Skipped when every reviewer passes with no findings: the orchestrator then writes <code>TRIAGE: CLEAN</code> itself.</td><td><code>round-N/triage.md</code></td></tr>
   <tr><td>6 Decide</td><td>orchestrator, then approver (Opus)</td><td>The orchestrator reuses <code>verify.md</code>, and re-runs the tests only if the branch or the default branch's code has changed since. On <span class="pass">APPROVE</span> the orchestrator merges into the default branch; the approver itself never merges. <span class="chg">ESCALATE</span> marks <code>needs-human</code>.</td><td><code>decision.md</code></td></tr>
 </table>
 
 <h3>Quick vs full track</h3>
+<p>These are the reviewers when no <a href="#focus">focus</a> is set.</p>
 <table>
   <tr><th></th><th>quick</th><th>full</th></tr>
   <tr><td>When</td><td>Small, obvious, one area</td><td>Touches auth, data, several areas or UI flows</td></tr>
@@ -263,6 +265,9 @@ th{background:var(--code)}
   <tr><td><code>/factory rework &lt;id&gt; &lt;note&gt;</code></td><td>Send a job back to the builder with your feedback, then re-review</td></tr>
   <tr><td><code>/factory signoff &lt;id&gt; [note]</code></td><td>Sign off a job's <code>[sign-off]</code> criteria (for example a product-owner OK) while it is still being built; it still needs review and the approver before it merges</td></tr>
   <tr><td><code>/factory retro</code></td><td>Review finished jobs and propose learnings (also offered every 5 done jobs)</td></tr>
+  <tr><td><code>/factory autopilot</code></td><td>Set up a deputy that decides from your mandate (<a href="#autopilot">Autopilot</a>)</td></tr>
+  <tr><td><code>python3 factory/autopilot.py</code></td><td>A shell command: plan and build with nobody there, up to your mandate's budget</td></tr>
+  <tr><td><code>python3 factory/unattended.py run</code></td><td>A shell command: one run with nobody at the keyboard</td></tr>
 </table>
 
 <h2 id="example">Worked example</h2>
@@ -305,17 +310,21 @@ docs/                              vision, brief, architecture, decisions, epics
   features/&lt;slug&gt;/                 one folder per feature plan: request, logs, intent, brief.md, questions, answers
   brainstorm-log.md  grill-log.md  session logs from brainstorm and grill (resumable)
   intent.md                        the chosen direction and decisions, input to the planner
+  mandate.md                       what the deputy decides by (autopilot only); agents never edit it
 factory/
   board.json                       job state (changed only through factoryctl.py)
   factoryctl.py                    the state tool the orchestrator uses for every change
   events.jsonl                     history of every stage change: who, when, why
   intake.md  intake/               work collected from issues and your sources, and what was promoted
   release.json                     the release in progress or last made
-  config.json                      your settings (verification commands on or off, run stop rule)
+  unattended.py  autopilot.py      run with nobody at the keyboard
+  hardening.md                     what a focus left out
+  plan-gate.md  autopilot-advice.md  what an unattended plan asks; recommendations in production focus
+  config.json                      your settings (focus, autopilot, verification commands on or off, run stop rule)
   backlog.md                       queue for /factory next and /factory run (B-ids, [E] epics, depends:)
   inbox.md  inbox.json             parked jobs waiting for you (written by /factory run); inbox.json drives the dashboard buttons
   server.py                        local dashboard server; queues your clicks into actions.jsonl
-  actions.jsonl                    clicks from the dashboard (written only by server.py)
+  actions.jsonl                    clicks from the dashboard (written by server.py, and by autopilot.py for the deputy)
   actions-applied.json             what /factory apply did with them (written only by the orchestrator)
   learnings.md                     lessons from retros, read by all agents
   retro-proposal.md                the latest retro's proposals, waiting for your approval
@@ -336,7 +345,7 @@ factory/
   <tr><td>decision.md</td><td><code>APPROVE</code> or <code>ESCALATE</code></td></tr>
   <tr><td>verify.md</td><td><code>VERIFY: PASS</code> or <code>VERIFY: FAIL</code></td></tr>
 </table>
-<p>The skills and agents live in the installed plugin, not in your project, so updating the plugin updates them. The dashboard, <code>server.py</code> and this guide are copies in <code>factory/</code>: after updating the plugin (<code>/plugin</code>, then restart Claude Code), run <code>/software-factory:init</code> again. On a set-up project it upgrades those copies, the backlog header and the factory section of <code>CLAUDE.md</code> after one confirmation, and never rewrites your jobs, backlog items or docs. Factory commands remind you in one line when the project and plugin versions differ.</p>
+<p>The skills and agents live in the installed plugin, not in your project, so updating the plugin updates them. The scripts, the dashboard and this guide are copies in <code>factory/</code>: after updating the plugin (<code>/plugin</code>, then restart Claude Code), run <code>/software-factory:init</code> again. On a set-up project it upgrades those copies, the backlog header and the factory section of <code>CLAUDE.md</code> after one confirmation, and never rewrites your jobs, backlog items or docs. Factory commands remind you in one line when the project and plugin versions differ.</p>
 
 <h2 id="agents">The agents</h2>
 <table>
@@ -349,6 +358,7 @@ factory/
   <tr><td>triager</td><td>Sonnet</td><td>round-N/triage.md</td><td>No</td></tr>
   <tr><td>approver</td><td>Opus</td><td>decision.md</td><td>No (never merges)</td></tr>
   <tr><td>retro</td><td>Sonnet</td><td>retro-proposal.md</td><td>No</td></tr>
+  <tr><td>deputy (autopilot only)</td><td>Opus</td><td>nothing; it only answers</td><td>No</td></tr>
 </table>
 
 <h2 id="dashboard">The dashboard</h2>
@@ -371,6 +381,7 @@ factory/
   <li><b>Write good one-liners.</b> State the outcome, not the implementation.</li>
   <li><b>Answer open decisions</b> when a job lands in <code>needs-human</code>. Read <code>decision.md</code> before approving.</li>
   <li><b>Approve changes to <code>CLAUDE.md</code></b> that the retro proposes. The factory never edits your project context on its own.</li>
+  <li><b>Read what the deputy decided</b> after an autopilot run: <code>APPROVE (deputy)</code> jobs and <code>factory/hardening.md</code>.</li>
   <li><b>Own security calls.</b> Anything touching auth, tenant isolation or audit data is a good candidate for your own read even after APPROVE.</li>
 </ul>
 
@@ -393,6 +404,9 @@ factory/
   <li><b>Detection is partial:</b> destructive data changes and secrets are caught when the spec declares them or the diff matches common patterns, not in every case.</li>
   <li>It needs local delivery (<code>delivery.mode</code> <code>local</code>).</li>
 </ul>
+<p><b>When it ends</b> it prints one JSON line: <code>status</code>, <code>reason</code>, the jobs <code>done</code>, <code>waiting_for_you</code> with why, <code>runs</code> and <code>spent_usd</code>, and sends it to <code>unattended.notify_command</code> if set. Exit code 0: nothing is left to do without you (check <code>waiting_for_you</code>); 1: stopped early; 2: not started. Answer what waits with <code>approve</code>, <code>rework</code> or the dashboard, then start it again.</p>
+<p><b>What it remembers.</b> Spend, attempts and the jobs it left for you are kept in <code>.git/factory-autopilot-ledger.json</code>, so a restart does not reset the budget or ask the deputy about the same thing again. A plain <code>unattended.py run</code> with autopilot on also carries an unfinished plan forward.</p>
+<p><b>With you at the keyboard too.</b> While <code>autopilot.enabled</code> is on, a job that needs a human (for example a <code>[sign-off]</code> criterion or destructive SQL) is parked for you even in your own session, after the approver says <code>APPROVE</code>.</p>
 
 <h2 id="tips">Tips</h2>
 <ul>
@@ -416,6 +430,11 @@ factory/
   <tr><td>Dashboard buttons say “Copy command”</td><td>Open the exact URL <code>server.py</code> printed, including <code>#t=...</code>. A restarted server prints a new token.</td></tr>
   <tr><td>“Queued” but nothing happened</td><td>Queued is not applied: run <code>/factory apply</code> in your Claude session.</td></tr>
   <tr><td>A review file is missing</td><td>The round is incomplete by design. The orchestrator waits, and re-runs an agent once if its file is malformed.</td></tr>
+  <tr><td>Autopilot: <code>status: not started</code> (exit 2)</td><td>The <code>reason</code> says what is missing: <code>autopilot.enabled</code> off, no <code>focus</code>, pull request delivery, no <code>docs/mandate.md</code> or no single budget line, the plugin not found (pass <code>--plugin-dir</code>), a damaged ledger, or another autopilot already running. <code>/factory doctor</code> reports the setup ones.</td></tr>
+  <tr><td>Autopilot: <code>the mandate&#39;s budget is spent</code></td><td>The budget covers the project, not one start. Raise <code>Budget (USD)</code> in <code>docs/mandate.md</code> and start again.</td></tr>
+  <tr><td>Autopilot: <code>a whole cycle changed nothing</code></td><td>No job, backlog item or plan pass moved. Look at what is waiting and at <code>.git/factory-unattended-last.log</code>.</td></tr>
+  <tr><td>Autopilot: <code>a run failed</code> or <code>a run could not start</code></td><td>The <code>reason</code> carries what the unattended runner said, such as a time limit or a session that looks active. Fix that and start again.</td></tr>
+  <tr><td>Autopilot: <code>the mandate, the focus or autopilot.enabled changed while it ran</code></td><td>Start it again if you made the change. If you did not, check what did before going on.</td></tr>
   <tr><td>Parked as <code>SCOPE VIOLATION</code></td><td>An agent changed a file it does not own; the inbox lists each path. Nothing was deleted or reverted: inspect the changes, keep or discard them yourself, then rework the job.</td></tr>
   <tr><td>Parked as <code>MERGE BLOCKED</code></td><td>The job was approved and verified, but your session's permission settings refused the merge, and the factory never works around a refusal. Click <b>Merge the approved branch</b> on the dashboard and run <code>/factory apply</code>, or run <code>/factory approve &lt;id&gt;</code>: your request is what lets the merge run. To stop it happening again, allow the factory's merges in this project: re-run <code>/software-factory:init</code> and say yes to the merge permission, or add <code>Bash(git merge --no-ff factory/*)</code> with <code>/permissions</code>.</td></tr>
   <tr><td>Merge fails</td><td>Another job changed the same files. The dashboard flags this on the parked job (<b>Conflicts with the default branch</b>). Approving still works: it records your decision and sends the job back to merge the default branch in and be reviewed again. By hand: <code>/factory rework &lt;id&gt; merge the default branch into the branch and keep both sides</code>.</td></tr>
