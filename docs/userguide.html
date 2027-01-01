@@ -488,7 +488,7 @@ claude
 <h3 id="autopilot">Autopilot: a deputy decides for you</h3>
 <p><code>/factory autopilot</code> asks you once: focus, goal, must-haves, what you do not care about, what must always reach you, and a total budget. It writes <code>docs/mandate.md</code>. Then <code>python3 factory/autopilot.py</code> plans and builds, and a read-only deputy answers the plan gates and parked jobs from your mandate. Its decisions are recorded as <code>APPROVE (deputy)</code>, never as yours.</p>
 <ul>
-  <li><b>Always yours:</b> <code>[sign-off]</code> criteria, scope violations, blocked merges, production deploys, release tags, real secrets or spending, destructive data changes. Failing tests never merge.</li>
+  <li><b>Always yours:</b> <code>[sign-off]</code> criteria, scope violations, blocked merges, production deploys, release tags, real secrets or spending, destructive data changes. Failing tests never merge, and the deputy never merges work that has had no completed review round.</li>
   <li><b>By focus:</b> in <code>production</code> the deputy only writes recommendations to <code>factory/autopilot-advice.md</code>. It may change an acceptance criterion only in <code>demo</code> and <code>mvp</code>.</li>
   <li><b>Limits:</b> two attempts per job, the mandate's budget as a total, and a stop when a cycle changes nothing. Cost is Claude Code's estimate, so one call can pass the budget slightly.</li>
   <li><b>Detection is partial:</b> destructive data changes and secrets are caught when the spec declares them or the diff matches common patterns, not in every case.</li>

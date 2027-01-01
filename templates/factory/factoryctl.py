@@ -647,6 +647,13 @@ def job_blockers(fac, board, job):
     return list(dict.fromkeys(out))
 
 
+def deputy_blockers(fac, board, job):
+    """What stops the deputy merging a job. Beyond the must-reach list, it never merges work nobody reviewed."""
+    last = job["reviews"].get(str(job["round"])) if job["round"] else None
+    unreviewed = not last or any(v == "pending" for r, v in last.items() if r in REVIEWERS)
+    return job_blockers(fac, board, job) + (["no completed review round"] if unreviewed else [])
+
+
 def park_reason(fac, job):
     """Why the job is, or was last, waiting for someone."""
     if job.get("parked_reason"):
@@ -741,7 +748,7 @@ def check_decision(fac, cfg, board, job, value):
     else:
         if not any(r.get("type") == "approve" for r in deputy):
             raise Refused(f"{job['id']}: the deputy queued no approval")
-        why = deputy_refusal(config_value(cfg, "focus"), park_reason(fac, job), "approve", job_blockers(fac, board, job))
+        why = deputy_refusal(config_value(cfg, "focus"), park_reason(fac, job), "approve", deputy_blockers(fac, board, job))
         if why:
             raise Refused(f"{job['id']}: the deputy may not approve it: {why}")
 
@@ -1245,7 +1252,7 @@ def cmd_transition(fac, args):
         if src == "needs-human" and dst != "needs-human":
             why = deputy_refusal(config_value(cfg, "focus"), park_reason(fac, job),
                                  "rework" if dst in ("spec", "build") else "approve",
-                                 () if dst in ("spec", "build") else job_blockers(fac, board, job))
+                                 () if dst in ("spec", "build") else deputy_blockers(fac, board, job))
             if why:
                 raise Refused(f"{args.id}: the deputy may not do this: {why}")
     elif actor == "deputy":

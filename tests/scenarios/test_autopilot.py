@@ -5,7 +5,7 @@ import sys
 
 from helpers import read_json, write_json
 from helpers.fixture import FACTORY_TEMPLATES, REPO, Fixture
-from helpers.jobs import JOB, board, build_commit, events, job, refused, to_verified
+from helpers.jobs import JOB, board, build_commit, events, job, refused, review_files, to_verified
 from helpers.projects import TEST_COMMAND, toy_project
 from helpers.server import load_module
 
@@ -87,8 +87,8 @@ def test_policy_by_focus_and_reason(fx):
 
 
 def parked_job(fx, focus="mvp", reason="ESCALATE: two readings of AC2", spec="# T\n## Acceptance criteria\nAC1: x\n",
-               files=None):
-    """A built and verified job, parked, in an autopilot project."""
+               files=None, reviewed=True):
+    """A built, verified and (unless told not to) reviewed job, parked, in an autopilot project."""
     repo = toy_project(fx)
     configure(repo, focus, autopilot=True)
     mandate(repo)
@@ -99,6 +99,12 @@ def parked_job(fx, focus="mvp", reason="ESCALATE: two readings of AC2", spec="# 
     (repo / "factory" / "jobs" / JOB / "build.md").write_text("AC1: tests pass\n")
     if files:
         build_commit(fx, repo, files)
+        fx.ctl(repo, "verify", JOB, "--test", TEST_COMMAND)
+    if reviewed:
+        fx.ctl(repo, "transition", JOB, "review", "--reason", "verified")
+        pending = [r for r, v in job(repo)["reviews"]["1"].items() if v == "pending" and r != "triage"]
+        review_files(repo, 1, {r: ("PASS", 0) for r in pending})
+        fx.ctl(repo, "round", JOB)
     fx.ctl(repo, "transition", JOB, "needs-human", "--reason", reason)
     return repo
 
@@ -453,3 +459,14 @@ def test_a_plan_sent_back_twice_is_yours(fx):
     fx.ctl(repo, "set", 'plan={"mode":"product","pass":3,"status":"awaiting-approval"}')
     code, report = drive(fx, repo)
     assert code == 0 and len(calls(fake)) == 2 and "plan" in report["waiting_for_you"], report
+
+
+def test_the_deputy_never_merges_unreviewed_work(fx):
+    repo, fake = autopilot(fx, deputy=[answer("rework", note="have it reviewed")], reviewed=False, steps=["finish"])
+    queue(repo)
+    assert "no completed review round" in refused(fx, repo, *approve_as("deputy"))
+    (repo / "factory" / "actions.jsonl").unlink()
+    drive(fx, repo)
+    assert [r["type"] for r in queued(repo)] == ["rework"], "sending it back is still open to the deputy"
+    argv = calls(fake)[0]["argv"]
+    assert json.loads(argv[argv.index("--json-schema") + 1])["properties"]["choice"]["enum"] == ["rework", "escalate"]

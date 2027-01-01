@@ -239,7 +239,7 @@ def decide_job(fac, agent, env, ledger, focus, job, entry):
     board = fac.load_board()
     reason = job.get("parked_reason") or ""
     built = (fac.dir / "jobs" / job["id"] / "build.md").is_file() and bool(fac.rev(job["branch"]))
-    blockers = ctl.job_blockers(fac, board, job)
+    blockers = ctl.deputy_blockers(fac, board, job)
     questions = [q for q in entry.get("questions") or [] if q.get("options")]
     # Production asks for advice under the rules of the next focus down, and queues none of it.
     rules = "hardened-mvp" if focus == "production" else focus
